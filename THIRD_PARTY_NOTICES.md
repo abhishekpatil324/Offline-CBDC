@@ -30,3 +30,7 @@ AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
 LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
 OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN
 THE SOFTWARE.
+
+## Razorpay Checkout
+
+The optional Android checkout module resolves Razorpay Checkout 1.6.41 from Maven Central. Its POM identifies the SDK as proprietary. The browser requests Razorpay Standard Checkout from the provider only when opening a test payment. Provider terms apply. No SDK binaries, provider keys or merchant records are redistributed here.

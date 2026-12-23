@@ -26,10 +26,12 @@ class Security {
     }
 
     @Bean
-    SecurityFilterChain chain(HttpSecurity http, JdbcTemplate db) throws Exception {
+    SecurityFilterChain chain(HttpSecurity http, JdbcTemplate db,
+            @org.springframework.beans.factory.annotation.Value("${relay.mode}") String mode) throws Exception {
         return http.csrf(c -> c.disable())
             .sessionManagement(c -> c.sessionCreationPolicy(SessionCreationPolicy.STATELESS))
-            .authorizeHttpRequests(a -> a.requestMatchers("/api/register","/api/login",
+            .authorizeHttpRequests(a -> a.requestMatchers("/api/register","/api/login","/api/mode",
+                "/api/checkout/webhook",
                 "/swagger-ui/**","/swagger-ui.html","/v3/api-docs/**").permitAll()
                 .anyRequest().authenticated())
             .exceptionHandling(e -> e.authenticationEntryPoint((req,res,ex) -> error(res,401,"SIGN_IN")))
@@ -50,8 +52,8 @@ class Security {
                     }
                     String token=req.getHeader("Authorization");
                     if (token != null && token.startsWith("Bearer ")) {
-                        db.queryForList("select owner from sessions where token_hash=? and expires>now()",
-                            UUID.class,digest(token.substring(7))).stream().findFirst().ifPresent(owner ->
+                        db.queryForList("select owner from sessions s join users u on u.id=s.owner where token_hash=? and expires>now() and u.mode=?",
+                            UUID.class,digest(token.substring(7)),mode).stream().findFirst().ifPresent(owner ->
                             SecurityContextHolder.getContext().setAuthentication(
                                 UsernamePasswordAuthenticationToken.authenticated(owner,null,List.of())));
                     }

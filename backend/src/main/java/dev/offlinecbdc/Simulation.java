@@ -1,44 +1,24 @@
 package dev.offlinecbdc;
 
-import java.security.SecureRandom;
 import java.util.*;
 import static java.util.UUID.randomUUID;
 import org.springframework.jdbc.core.JdbcTemplate;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.*;
-import org.springframework.security.crypto.bcrypt.BCryptPasswordEncoder;
 
 @Service
+@org.springframework.boot.autoconfigure.condition.ConditionalOnProperty(name="relay.mode",havingValue="SIMULATION")
 @Transactional
 class Simulation {
     private final JdbcTemplate db;
-    private final BCryptPasswordEncoder passwords = new BCryptPasswordEncoder(11);
-    private final SecureRandom random = new SecureRandom();
 
     Simulation(JdbcTemplate db) { this.db=db; }
 
-    Map<String,String> register(Api.Credentials c) {
-        UUID owner=randomUUID();
-        db.update("insert into users(id,username,password_hash) values(?,?,?)",owner,c.username(),passwords.encode(c.password()));
+    void initialize(UUID owner) {
         db.update("insert into merchant_terminals values(?,?,?)",randomUUID(),owner,200000);
         for (String bucket:List.of("AVAILABLE","RESERVED","ISSUER","MERCHANT","DISPUTED"))
             db.update("insert into ledger_accounts values(?,?)",owner,bucket);
         post(owner,"ISSUE",owner,"ISSUER","AVAILABLE",500000);
-        return session(owner);
-    }
-
-    Map<String,String> login(Api.Credentials c) {
-        var user=one("select id,password_hash from users where username=?",c.username());
-        require(!user.isEmpty() && passwords.matches(c.password(),(String)user.get("password_hash")),"BAD_LOGIN");
-        return session((UUID)user.get("id"));
-    }
-
-    private Map<String,String> session(UUID owner) {
-        byte[] bytes=new byte[32];
-        random.nextBytes(bytes);
-        String token=HexFormat.of().formatHex(bytes);
-        db.update("insert into sessions values(?,?,now()+interval '30 minutes')",Security.digest(token),owner);
-        return Map.of("token",token);
     }
 
     private Map<String,Object> one(String sql,Object... args) {

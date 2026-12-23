@@ -1,0 +1,38 @@
+.desk{--blue:#135651;--line:#d3dedd;color:#142e36}
+.desk button:disabled{opacity:.6;cursor:wait}
+.desk .primary{background:var(--blue);border-color:var(--blue)}
+.testTitle,.counter{display:flex;align-items:center;gap:18px;justify-content:space-between;flex-wrap:wrap}
+.testTitle{margin:40px 0 26px}
+.testTitle h1{font-size:clamp(32px,4vw,50px);letter-spacing:-.055em;margin:5px 0}
+.testTitle p{display:flex;align-items:center;gap:7px}
+.testTitle small,.ticket>small{font-size:12px;letter-spacing:.13em;font-weight:800;color:var(--blue)}
+.counter{border-radius:18px;background:#123e3f;padding:24px 30px;color:white}
+.counter p,.counter h2,.counter fieldset,.testTitle p{margin:0}
+.counter p{margin-top:6px;font-size:14px;color:#cde5d9}
+.counter .rupees{color:#123e3f;border:0;padding:14px}
+.counter .rupees input{width:7em}
+.counter .primary{background:#cceddc;border-color:#cceddc;color:#123e3f;padding:13px 19px}
+.counter small{color:white}
+.desk .split{gap:5%;grid-template-columns:1fr 1.15fr;border:0}
+.desk .transaction{display:flex;justify-content:space-between;text-align:left;padding:16px 12px}
+.desk .transaction[aria-pressed=true]{background:#e1eeea}
+.desk .transaction span:last-child{color:var(--blue)}
+.desk .transaction b{font-size:19px}
+.desk .transaction small{display:block;font-size:13px;font-weight:530}
+.orders{max-height:60vh;overflow:auto}
+.ticket{margin-top:32px;background:white;padding:clamp(18px,3vw,34px);border:1px solid var(--line);border-radius:16px}
+.ticket h2{margin:8px 0 0;font-size:38px;letter-spacing:-1.7px}
+.ticket strong{display:block;color:var(--blue);margin-top:4px}
+.ticket ol{padding-top:20px;border-top:1px dashed var(--line);margin-bottom:0}
+.ticket li:after{border-color:white}
+.ticket summary{cursor:pointer;font-weight:700}
+@media(max-width:800px){
+  .testTitle{margin:23px 0;gap:3px}
+  .counter{padding:18px}
+  .counter .rupees input{width:5em}
+  .counter .primary{padding:13px 9px}
+  .counter fieldset{font-size:14px}
+  .orders{max-height:200px}
+  .ticket{margin-top:20px}
+  .ticket li small{display:block}
+}

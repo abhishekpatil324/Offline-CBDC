@@ -38,7 +38,13 @@ cd backend
 
 Keep the password for that volume in an untracked secret store. Generate it only for a new volume. Alternatively use a local PostgreSQL database and set RELAY_DB_URL, RELAY_DB_USER and RELAY_DB_PASSWORD. On the original Windows checkout the local tools are already installed. Use `./scripts/database.ps1` then `. ./scripts/local.ps1` at the root before the backend commands. The latter loads the local cluster environment into that shell. Stop with `./scripts/database.ps1 stop`. This alternative uses the dedicated cluster's postgres database. Keep credentials private.
 
-After installing web dependencies as above, run `npm run dashboard` from the root. The [operations console](http://127.0.0.1:5174) uses the [Java API](docs/api/README.md) and a separate PostgreSQL simulation. Browser wallet payments do not appear in the console.
+After installing web dependencies as above, run `npm run dashboard` from the root. The [operations console](http://127.0.0.1:5174) uses the [Java API](docs/api/README.md) and a separate PostgreSQL simulation by default. Browser wallet payments do not appear in the console.
+
+## Razorpay Test Mode
+
+Use the [checkout guide](docs/api/checkout.md) to create a merchant test order, pay through the browser or the separate Android checkout app, check the original purchase after an interruption and request a full test refund. On this Windows checkout, with the database running, the Java 21 environment loaded and the backend built, `./scripts/checkout.ps1` starts the API with masked test key prompts. Run the console in a separate terminal. No keys are required for the automated tests.
+
+The two modes have separate users and sessions. RELAY never makes test orders spendable or sends money to a bank. Live mode, payouts and issuer access are disabled. The [desktop](docs/design/test-checkout.png) and [phone-width](docs/design/test-checkout-mobile.png) screenshots show the local Chrome test with fictional data.
 
 ## Operations demo
 

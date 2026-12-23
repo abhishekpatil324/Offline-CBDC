@@ -280,7 +280,8 @@ function App(){
         <p>Choose Bluetooth or QR code to go offline. Turn on “Simulate a lost receipt” and send. Recover using the other method, then reconnect to settle the original purchase.</p>
         <p>Activity is saved in this browser. Clearing site data clears the simulation. The operations console and Android app use separate demo wallets.</p>
         <div className="links"><a href={repo+'/tree/main/docs/research'}>Research <ArrowUpRight/></a>
-        <a href={repo+'#local-setup'}>Run locally <ArrowUpRight/></a></div>
+        <a href={repo+'#local-setup'}>Run locally <ArrowUpRight/></a>
+        {location.hostname==='127.0.0.1'&&<a href="http://127.0.0.1:5174" target="_blank" rel="noopener noreferrer">Operations &amp; test checkout <ArrowUpRight/></a>}</div>
       </>}
       {modal==='method'&&<>
         <p>Choose a simulated connection. Offline payments use your remaining allowance{show?' of '+format(remaining(wallet)):''}.</p>

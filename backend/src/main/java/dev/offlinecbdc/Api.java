@@ -12,6 +12,7 @@ import org.springframework.http.converter.HttpMessageNotReadableException;
 
 @RestController
 @RequestMapping("/api")
+@org.springframework.boot.autoconfigure.condition.ConditionalOnProperty(name="relay.mode",havingValue="SIMULATION")
 class Api {
     private final Simulation sim;
     Api(Simulation sim) { this.sim=sim; }
@@ -24,8 +25,6 @@ class Api {
     enum Operation { ACCEPT_LOSE_ACK, ACCEPT, RECOVER, SYNC, REFUND }
     record Command(@NotNull Operation operation,@NotNull Channel channel) {}
 
-    @PostMapping("/register") Map<String,String> register(@Valid @RequestBody Credentials c) { return sim.register(c); }
-    @PostMapping("/login") Map<String,String> login(@Valid @RequestBody Credentials c) { return sim.login(c); }
     @PostMapping("/devices/{id}") UUID enroll(@AuthenticationPrincipal UUID owner,@PathVariable UUID id) {
         return sim.enroll(owner,id);
     }
@@ -38,6 +37,10 @@ class Api {
     @PostMapping("/payments/{id}") Map<String,Object> change(@AuthenticationPrincipal UUID owner,
             @PathVariable UUID id,@Valid @RequestBody Command c) { return sim.command(owner,id,c); }
     @GetMapping("/state") Map<String,Object> state(@AuthenticationPrincipal UUID owner) { return sim.state(owner); }
+}
+
+@RestControllerAdvice
+class Errors {
 
     @ExceptionHandler({MethodArgumentNotValidException.class,HttpMessageNotReadableException.class,
         org.springframework.web.method.annotation.MethodArgumentTypeMismatchException.class})

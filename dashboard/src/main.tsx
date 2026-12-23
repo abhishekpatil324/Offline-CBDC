@@ -5,6 +5,7 @@ import {ArrowUpRight,RefreshCw,LogOut} from 'lucide-react'
 import '@fontsource-variable/manrope'
 import mark from '../../website/public/relay.svg'
 import './style.css'
+import {CheckoutDesk} from './CheckoutDesk'
 
 type Payment={id:string,purchase:string,paise:number,state:string,channel:string,receipt:string|null,settlement:string|null,created_at:string}
 type Snapshot={
@@ -22,7 +23,7 @@ async function api(path:string,token='',body?:unknown){
     headers:{'Content-Type':'application/json',...(token?{Authorization:'Bearer '+token}:{})},
     body:JSON.stringify(body)})
   const data=await response.json().catch(()=>null)
-  if(!response.ok||!data) throw Error(data?.error||'Unable to reach the local simulation service')
+  if(!response.ok||!data) throw Error(data?.error||'Unable to reach the local RELAY service')
   return data
 }
 function Console({token,user,logout}:{token:string,user:string,logout:()=>void}){
@@ -107,6 +108,8 @@ function Console({token,user,logout}:{token:string,user:string,logout:()=>void})
   </>
 }
 function App(){
+  const mode=useQuery<{mode:string}>({queryKey:['mode'],queryFn:()=>api('mode'),retry:false,staleTime:Infinity})
+  const test=mode.data?.mode==='RAZORPAY_TEST'
   const [token,set]=useState(''),[user,name]=useState(''),[issue,report]=useState(''),[busy,block]=useState(false)
   async function sign(e:React.FormEvent<HTMLFormElement>){
     e.preventDefault()
@@ -116,9 +119,13 @@ function App(){
     try{set((await api(action.value,'',{username:user,password:form.get('password')})).token)}
     catch(e){report((e as Error).message)}finally{block(false)}
   }
-  return token?<Console token={token} user={user} logout={()=>{query.clear();set('')}}/>:
-    <form onSubmit={sign}>{brand}<h1>Simulation console</h1>
-    <p>Local test accounts only. Use a disposable password. Each account has a separate synthetic ledger.</p>
+  const logout=()=>{query.clear();set('');name('');report('')}
+  if(mode.isPending)return <p>Checking local service…</p>
+  if(!test&&mode.data?.mode!=='SIMULATION')return <form onSubmit={e=>{e.preventDefault();mode.refetch()}}>{brand}
+    <p role="alert">Start the RELAY API on this computer, then try again.</p><button>Reconnect</button></form>
+  if(token)return test?<CheckoutDesk {...{token,user,logout,api,brand,money}}/>:<Console {...{token,user,logout}}/>
+  return <form onSubmit={sign}>{brand}<h1>{test?'Razorpay Test Mode':'Simulation console'}</h1>
+    <p>{test?'Use a separate local test account and fictional details. No real funds move.':'Local test accounts only. Use a disposable password. Each account has a separate synthetic ledger.'}</p>
     <label>Username<input value={user} onChange={e=>name(e.target.value)} required pattern="[a-z0-9_]{3,40}" placeholder="Lowercase letters, numbers or _"/></label>
     <label>Password<input type="password" name="password" required minLength={12} maxLength={64} placeholder="12–64 printable ASCII characters"/></label>
     <fieldset disabled={busy}><button className="primary" value="login">Sign in</button><button value="register">Create account</button></fieldset>

@@ -1,0 +1,67 @@
+package dev.offlinecbdc;
+
+import jakarta.validation.Valid;
+import java.security.SecureRandom;
+import java.util.*;
+import org.springframework.beans.factory.annotation.Value;
+import org.springframework.jdbc.core.JdbcTemplate;
+import org.springframework.security.crypto.bcrypt.BCryptPasswordEncoder;
+import org.springframework.stereotype.Service;
+import org.springframework.transaction.annotation.Transactional;
+import org.springframework.web.bind.annotation.*;
+
+@RestController
+@RequestMapping("/api")
+class AccountApi {
+    private final Accounts accounts;
+    AccountApi(Accounts accounts) { this.accounts=accounts; }
+
+    @GetMapping("/mode") Map<String,String> mode(@Value("${relay.mode}") String mode) {
+        return Map.of("mode",mode);
+    }
+    @PostMapping("/register") Map<String,String> register(@Valid @RequestBody Api.Credentials c) {
+        return accounts.register(c);
+    }
+    @PostMapping("/login") Map<String,String> login(@Valid @RequestBody Api.Credentials c) {
+        return accounts.login(c);
+    }
+}
+
+@Service
+@Transactional
+class Accounts {
+    private final JdbcTemplate db;
+    private final String mode;
+    private final Optional<Simulation> simulation;
+    private final BCryptPasswordEncoder passwords=new BCryptPasswordEncoder(11);
+    private final SecureRandom random=new SecureRandom();
+
+    Accounts(JdbcTemplate db, @Value("${relay.mode}") String mode, Optional<Simulation> simulation) {
+        this.db=db;
+        this.mode=mode;
+        this.simulation=simulation;
+    }
+
+    Map<String,String> register(Api.Credentials c) {
+        UUID owner=UUID.randomUUID();
+        db.update("insert into users(id,mode,username,password_hash) values(?,?,?,?)",
+            owner,mode,c.username(),passwords.encode(c.password()));
+        simulation.ifPresent(sim -> sim.initialize(owner));
+        return session(owner);
+    }
+
+    Map<String,String> login(Api.Credentials c) {
+        var users=db.queryForList("select id,password_hash from users where mode=? and username=?",mode,c.username());
+        if (users.isEmpty() || !passwords.matches(c.password(),(String)users.getFirst().get("password_hash")))
+            throw new IllegalArgumentException("BAD_LOGIN");
+        return session((UUID)users.getFirst().get("id"));
+    }
+
+    private Map<String,String> session(UUID owner) {
+        byte[] bytes=new byte[32];
+        random.nextBytes(bytes);
+        String token=HexFormat.of().formatHex(bytes);
+        db.update("insert into sessions values(?,?,now()+interval '30 minutes')",Security.digest(token),owner);
+        return Map.of("token",token);
+    }
+}

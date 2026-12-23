@@ -14,10 +14,11 @@ import static org.springframework.test.web.servlet.request.MockMvcRequestBuilder
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.*;
 import static dev.offlinecbdc.Api.*;
 
-@SpringBootTest
+@SpringBootTest(properties="relay.mode=SIMULATION")
 @AutoConfigureMockMvc
 class SimulationTest {
     @Autowired Simulation sim;
+    @Autowired Accounts accounts;
     @Autowired JdbcTemplate db;
     @Autowired MockMvc http;
     UUID owner,grant,device;
@@ -25,7 +26,7 @@ class SimulationTest {
 
     @BeforeEach void setup() {
         c=new Credentials(randomUUID().toString().replace("-",""),randomUUID().toString());
-        sim.register(c);
+        accounts.register(c);
         owner=db.queryForObject("select id from users where username=?",UUID.class,c.username());
         device=sim.enroll(owner,randomUUID());
         grant=sim.reserve(owner,new Reservation(randomUUID(),device,50000));
@@ -34,8 +35,9 @@ class SimulationTest {
         http.perform(get("/api/state")).andExpect(status().isUnauthorized());
         http.perform(post("/api/register").contentType("application/json").content("{}"))
             .andExpect(status().isBadRequest());
-        assertThrows(IllegalArgumentException.class,()->sim.login(new Credentials(c.username(),randomUUID().toString())));
-        String token=sim.login(c).get("token");
+        assertThrows(IllegalArgumentException.class,()->accounts.login(new Credentials(c.username(),randomUUID().toString())));
+        String token=accounts.login(c).get("token");
+        http.perform(get("/api/checkout").header("Authorization","Bearer "+token)).andExpect(status().isNotFound());
         http.perform(get("/api/state").header("Authorization","Bearer "+token))
             .andExpect(status().isOk()).andExpect(jsonPath("$.reserved").value(50000));
     }
