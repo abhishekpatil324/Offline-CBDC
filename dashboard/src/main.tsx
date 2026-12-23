@@ -1,0 +1,124 @@
+import React,{useState} from 'react'
+import {createRoot} from 'react-dom/client'
+import {QueryClient,QueryClientProvider,useQuery} from '@tanstack/react-query'
+import {ArrowUpRight,RefreshCw,LogOut} from 'lucide-react'
+import '@fontsource-variable/manrope'
+import './style.css'
+
+type Payment={id:string,purchase:string,paise:number,state:string,channel:string,receipt:string|null,settlement:string|null,created_at:string}
+type Snapshot={
+  available:number,reserved:number,merchant:number,terminal:{remaining:number},
+  grants:{id:string,remaining:number,expires:string}[],payments:Payment[],
+  events:{intent:string,event:string,version:number,channel:string,occurred_at:string}[],
+  journals:{id:string,purpose:string,source:string,destination:string,paise:number,reference:string}[]
+}
+const query=new QueryClient()
+const money=(n:number)=>'₹'+Math.floor(n/100).toLocaleString('en-IN')+'.'+String(n%100).padStart(2,'0')
+async function api(path:string,token='',body?:unknown){
+  const response=await fetch('/api/'+path,{method:body===undefined?'GET':'POST',
+    headers:{'Content-Type':'application/json',...(token?{Authorization:'Bearer '+token}:{})},
+    body:JSON.stringify(body)})
+  const data=await response.json().catch(()=>null)
+  if(!response.ok||!data) throw Error(data?.error||'Unable to reach the local simulation service')
+  return data
+}
+function Console({token,user,logout}:{token:string,user:string,logout:()=>void}){
+  const {data,error,refetch}=useQuery<Snapshot>({queryKey:['snapshot',user],queryFn:()=>api('state',token),retry:false})
+  const [busy,setBusy]=useState(false),[issue,setIssue]=useState('')
+  const [selected,select]=useState(''),[filter,search]=useState('')
+  const [amount,price]=useState('150'),[channel,via]=useState('BLE')
+  const active=data?.payments.find(p=>p.id===selected)??data?.payments[0]
+  const pendingKey='relay.pending.'+user
+  const [pending,setPending]=useState(()=>localStorage.getItem(pendingKey))
+  async function execute(fn:()=>Promise<void>){
+    setBusy(true);setIssue('')
+    try {await fn();await refetch()}catch(e){setIssue((e as Error).message)}
+    finally{setBusy(false)}
+  }
+  function submit(kind:'reserve'|'payments'){
+    return execute(async()=>{
+      const paise=Number(amount)*100
+      if(!pending&&(!/^[1-9][0-9]{0,3}$/.test(amount)||!Number.isSafeInteger(paise))) throw Error('Enter whole rupees from 1 to 9999')
+      const grant=data?.grants.find(g=>g.remaining>=paise&&Date.parse(g.expires)>Date.now())
+      if(!pending&&kind==='payments'&&!grant)throw Error('Reserve enough funds in one active allowance first')
+      const saved=pending??JSON.stringify({kind,body:kind==='reserve'
+        ?{id:crypto.randomUUID(),device:crypto.randomUUID(),paise}
+        :{purchase:crypto.randomUUID(),authorization:grant?.id,paise,channel}})
+      localStorage.setItem(pendingKey,saved);setPending(saved)
+      const op=JSON.parse(saved)
+      const clear=()=>{localStorage.removeItem(pendingKey);setPending(null)}
+      try{
+        if(op.kind==='reserve')await api('devices/'+op.body.device,token,{})
+        const id=await api(op.kind,token,op.body)
+        if(op.kind==='payments')select(id)
+        clear()
+      }catch(e){
+        if(['RESERVE_CAP','EXCEEDS_LIMIT','RISK_HOLD','AUTHORIZATION_INVALID','INVALID_INPUT'].includes((e as Error).message))clear()
+        throw e
+      }
+    })
+  }
+  const command=(operation:string)=>execute(async()=>{
+    if(active)await api('payments/'+active.id,token,{operation,channel:operation==='RECOVER'?(active.channel==='BLE'?'QR':'BLE'):active.channel})
+  })
+  return <>
+    <header><b>RELAY / Operations</b><span>Local simulation · {user}</span>
+    <button aria-label="Refresh" onClick={()=>refetch()}><RefreshCw size={17}/></button>
+    <button onClick={logout}><LogOut size={16}/> Sign out</button></header>
+    {(issue||error)&&<p role="alert">{issue||error?.message}</p>}
+    {!data&&!error&&<p>Loading ledger…</p>}
+    {data&&<>
+      <div className="metrics">{Object.entries({'Available':data.available,'Reserved':data.reserved,'Merchant settled':data.merchant,'Terminal headroom':data.terminal.remaining}).map(([k,v])=><div key={k}>{k}<strong>{money(v)}</strong></div>)}</div>
+      <h2>Payment lab</h2>
+      <p>One isolated customer and merchant. Each reservation enrolls a simulated device. Use whole rupees.</p>
+      <fieldset disabled={busy}>
+      {pending?<button onClick={()=>submit('payments')}>Retry saved request</button>:<>
+      <input aria-label="Rupees" inputMode="numeric" value={amount} onChange={e=>price(e.target.value)}/>
+      <button onClick={()=>submit('reserve')}>Reserve funds</button>
+      <select aria-label="Channel" value={channel} onChange={e=>via(e.target.value)}><option>BLE</option><option>QR</option></select>
+      <button className="mint" onClick={()=>submit('payments')}>Send payment <ArrowUpRight size={17}/></button></>}
+      </fieldset>
+      <div className="split"><section><h2>Purchases</h2>
+      <input type="search" placeholder="Filter by ID, status or channel" value={filter} onChange={e=>search(e.target.value)}/>
+      {!data.payments.length&&<p>Reserve funds and send your first payment.</p>}
+      {data.payments.filter(p=>[p.id,p.purchase,p.state,p.channel].join(' ').toLowerCase().includes(filter.toLowerCase())).map(p=>
+      <button className="transaction" key={p.id} aria-pressed={active?.id===p.id} onClick={()=>select(p.id)}>
+        <code>{p.purchase.slice(0,8)}</code> {p.channel}<small>{p.state}</small><b>{money(p.paise)}</b>
+      </button>)}</section>
+      <section><h2>Intent timeline</h2>{active?<>
+        <code>{active.id}</code>
+        <ol>{data.events.filter(e=>e.intent===active.id).map(e=><li key={e.version}>{e.event} · {e.channel}<small>{new Date(e.occurred_at).toLocaleTimeString()}</small></li>)}</ol>
+        {active.receipt&&<code>Receipt {active.receipt}</code>}
+        {active.settlement&&<code>Settlement {active.settlement}</code>}
+        <fieldset disabled={busy}>
+        {active.state==='TRANSMITTED'&&<><button onClick={()=>command('ACCEPT')}>Accept</button><button onClick={()=>command('ACCEPT_LOSE_ACK')}>Accept and lose ACK</button></>}
+        {active.state==='UNCERTAIN'&&<button className="mint" onClick={()=>command('RECOVER')}>Recover via {active.channel==='BLE'?'QR':'BLE'}</button>}
+        {['ACKNOWLEDGED','UNCERTAIN','SETTLED'].includes(active.state)&&<button onClick={()=>command('SYNC')}>{active.state==='SETTLED'?'Retry sync':'Sync merchant'}</button>}
+        {active.state==='SETTLED'&&<button onClick={()=>command('REFUND')}>Simulate refund</button>}
+        </fieldset>
+      </>:<p>Select a purchase to inspect the evidence.</p>}</section></div>
+      <h2>Ledger journals</h2>
+      <div className="scroll"><table><thead><tr><th>Journal</th><th>Purpose</th><th>From</th><th>To</th><th>Amount</th></tr></thead>
+      <tbody>{data.journals.map(j=><tr key={j.id}><td>{j.id.slice(0,8)}</td><td>{j.purpose}</td><td>{j.source}</td><td>{j.destination}</td><td>{money(j.paise)}</td></tr>)}</tbody></table></div>
+    </>}
+  </>
+}
+function App(){
+  const [token,set]=useState(''),[user,name]=useState(''),[issue,report]=useState(''),[busy,block]=useState(false)
+  async function sign(e:React.FormEvent<HTMLFormElement>){
+    e.preventDefault()
+    const form=new FormData(e.currentTarget)
+    const action=(e.nativeEvent as SubmitEvent).submitter as HTMLButtonElement
+    block(true);report('')
+    try{set((await api(action.value,'',{username:user,password:form.get('password')})).token)}
+    catch(e){report((e as Error).message)}finally{block(false)}
+  }
+  return token?<Console token={token} user={user} logout={()=>{query.clear();set('')}}/>:
+    <form onSubmit={sign}><b>RELAY / Offline-CBDC</b><h1>Simulation console</h1>
+    <p>Local test accounts only. Use a disposable password. Each account has a separate synthetic ledger.</p>
+    <label>Username<input value={user} onChange={e=>name(e.target.value)} required pattern="[a-z0-9_]{3,40}" placeholder="Lowercase letters, numbers or _"/></label>
+    <label>Password<input type="password" name="password" required minLength={12} maxLength={64} placeholder="12–64 printable ASCII characters"/></label>
+    <fieldset disabled={busy}><button className="mint" value="login">Sign in</button><button value="register">Create account</button></fieldset>
+    {issue&&<p role="alert">{issue}</p>}</form>
+}
+createRoot(document.getElementById('root')!).render(<QueryClientProvider client={query}><App/></QueryClientProvider>)

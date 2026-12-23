@@ -7,3 +7,6 @@ Next verify a local simulation ledger and recovery workflow, then two-phone acce
 
 ## Backend milestone
 Spring Boot simulation, JWT-free opaque login sessions, simulated devices, reservations, APRR policy, merchant receipt, cross-channel state recovery, concurrent settlement and reversal implemented. Maven verify on local PostgreSQL 17.12 passed 7 tests. No transport encryption, real devices, multi-user merchant roles, provider, signed credentials or authorization reclamation yet. Keep tests isolated. Website and Android under development.
+
+## Web milestone
+Both builds pass. Chrome Playwright passed 2 scenarios including an API-backed lost receipt, reload, login, alternate recovery, sync retry and refund. Inspected desktop, mobile and dashboard screenshots. Three.js bundle size and a dependency clock deprecation warning remain. No real administrator role. No claim of hardware transfer. Android platform 35, build tools 35, ADB 37.0.3 and Gradle 8.11.1 installed under .tools.
