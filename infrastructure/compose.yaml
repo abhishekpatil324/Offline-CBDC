@@ -1,0 +1,16 @@
+services:
+  db:
+    image: postgres:17.12
+    environment:
+      POSTGRES_DB: relay
+      POSTGRES_USER: relay
+      POSTGRES_PASSWORD: ${RELAY_DB_PASSWORD:?Set RELAY_DB_PASSWORD locally}
+    ports: ["127.0.0.1:55432:5432"]
+    volumes: ["data:/var/lib/postgresql/data"]
+    healthcheck:
+      test: ["CMD-SHELL","pg_isready -U relay"]
+      interval: 5s
+      retries: 10
+      timeout: 4s
+volumes:
+  data: {}
