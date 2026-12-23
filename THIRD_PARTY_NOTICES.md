@@ -4,3 +4,29 @@ The projects in [source review](docs/research/repositories.md) are references on
 Web runtime includes React and TanStack Query (MIT), Lucide (ISC, with upstream Feather terms where applicable) and Manrope (SIL OFL 1.1 via Fontsource). Vite and Vitest are MIT, TypeScript and Playwright Apache 2.0. Exact packages and registry integrity hashes are in package-lock.json. Keep each package's bundled license with redistributed assets. The RELAY mark, mountain pass, cable car and merchant signs are original SVG artwork. No source video or reference photography is distributed.
 
 The Android build uses the generated Gradle 8.11.1 wrapper, Kotlin, AndroidX, Compose and Material 3 (Apache 2.0). JUnit 4.13.2 is a test-only dependency (EPL 1.0). Android SDK tools are locally licensed and excluded from version control.
+
+The browser overview uses Three.js 0.188.0 (MIT). Its card geometry, engravings and shaders were created for RELAY. The mountain lake background was generated for this project with OpenAI ImageGen.
+
+## Three.js
+
+The MIT License
+
+Copyright © 2010-2026 three.js authors
+
+Permission is hereby granted, free of charge, to any person obtaining a copy
+of this software and associated documentation files (the "Software"), to deal
+in the Software without restriction, including without limitation the rights
+to use, copy, modify, merge, publish, distribute, sublicense, and/or sell
+copies of the Software, and to permit persons to whom the Software is
+furnished to do so, subject to the following conditions:
+
+The above copyright notice and this permission notice shall be included in
+all copies or substantial portions of the Software.
+
+THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR
+IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY,
+FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE
+AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
+LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
+OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN
+THE SOFTWARE.

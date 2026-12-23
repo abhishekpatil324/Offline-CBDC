@@ -12,11 +12,15 @@ Read [progress](PROJECT_STATUS.md), [decisions](DECISIONS.md), [reference implem
 
 ## Try the wallet first
 
-With Node 24 and npm 11, run `npm ci --ignore-scripts` and `npm run website` at the root. Open [the wallet](http://127.0.0.1:5173). No sign-in or backend is required. Choose a demo merchant or enter a fictional name, set the amount and press **Send**.
+With Node 24 and npm 11, run `npm ci --ignore-scripts` and `npm run website` at the root. Go straight to [the wallet](http://127.0.0.1:5173/#wallet). No sign-in or backend is required. Choose a demo merchant or enter a fictional name, set the amount and press **Send**.
+
+The [interactive overview](http://127.0.0.1:5173/) has a card you can drag, tap or turn with the arrow keys. Pick a finish to change the wallet too. Scroll for two guided examples, or choose **Open wallet** at any point. Only sending from the wallet creates a payment.
 
 To test recovery, switch **Payment method** to Bluetooth or QR code, enable **Simulate a lost receipt** and send. Reload, open recovery, use the other channel and reconnect. Check the purchase ID and the single debit in Activity. The ₹5,000 opening credit, ₹500 offline allowance and all payments are simulated. The browser keeps its own IndexedDB history. Clearing site storage resets it. No banking, camera or radio access is used.
 
-[Mobile preview](docs/design/mobile.png) · [Design references and palette analysis](docs/design/system.md) · [Routing policy](docs/architecture/APRR.md)
+![RELAY wallet](docs/design/wallet.png)
+
+[Mobile overview](docs/design/mobile.png) · [Mobile wallet](docs/design/wallet-mobile.png) · [Receipt](docs/design/receipt.png) · [Design references and palette analysis](docs/design/system.md) · [Routing policy](docs/architecture/APRR.md)
 
 ## Local setup
 
@@ -48,4 +52,4 @@ Open `android` in Android Studio with Java 21 and SDK 35. From that directory ru
 
 Use a preset merchant and whole rupees. Offline methods accept up to ₹500. For recovery, enable **Simulate a lost receipt**, send, close and reopen, recover by the other channel, and reconnect the merchant. Retry sync and compare collections. This single-device demo stores the current synthetic wallet and latest purchase in app preferences. It has no bank, Bluetooth, network, camera or backend integration. Never enter personal or payment information.
 
-The card illustration is shared with the website. Regenerate its Android background from the original local SVG files using `node scripts/render-wallet.mjs` at the repository root after installing dependencies and Chrome.
+The Android demo retains the illustrated mountain pass. Regenerate its background from the original local SVG files using `node scripts/render-wallet.mjs` at the repository root after installing dependencies and Chrome.

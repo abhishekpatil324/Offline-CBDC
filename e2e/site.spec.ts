@@ -1,7 +1,82 @@
 import {test,expect,type Page} from '@playwright/test'
 
-const site='http://127.0.0.1:5173'
+const home='http://127.0.0.1:5173/'
+const site=home+'#wallet'
 const click=(page:Page,name:string)=>page.getByRole('button',{name,exact:true}).click()
+
+test('turn the metal card, choose a finish and recover the same purchase',async({page})=>{
+  const errors:string[]=[]
+  page.on('pageerror',e=>errors.push(e.message))
+  page.on('console',e=>{if(e.type()==='error') errors.push(e.text())})
+  await page.setViewportSize({width:1440,height:900})
+  await page.goto(home)
+  await expect(page.locator('.product canvas.ready')).toBeVisible()
+  await page.evaluate(async()=>{await document.fonts.ready;await document.querySelector('.monument svg')!.getAnimations()[0]?.finished})
+  await page.waitForFunction(()=>performance.now()>1800)
+  await page.screenshot({path:'docs/design/website.png'})
+  const card=page.getByRole('button',{name:'Flip payment card'})
+  const box=(await card.boundingBox())!
+  await page.mouse.move(box.x+box.width*.2,box.y+box.height/2)
+  await page.mouse.down()
+  await page.mouse.move(box.x+box.width*.75,box.y+box.height/2,{steps:8})
+  await page.mouse.up()
+  await expect(card).toHaveAttribute('aria-pressed','true')
+  await card.press('ArrowLeft')
+  await expect(card).toHaveAttribute('aria-pressed','false')
+  await click(page,'Copper')
+  await expect(page.locator('.experience')).toHaveAttribute('data-finish','1')
+  await click(page,'How it works')
+  await expect(page.locator('.scene1')).toBeVisible()
+  await page.locator('.chapters').getByText('Recovery').click()
+  await expect(page.locator('.scene2')).toBeVisible()
+  await click(page,'Try recovery')
+  await expect(page).toHaveURL(site)
+  await expect(page.locator('.app-shell')).toHaveAttribute('data-finish','1')
+  await expect(page.getByLabel('Simulate a lost receipt')).toBeChecked()
+  await click(page,'Send ₹150')
+  const id=await page.getByTestId('purchase').innerText()
+  await click(page,'Recover via QR')
+  await click(page,'Reconnect and settle')
+  await expect(page.getByTestId('purchase')).toHaveText(id)
+  await click(page,'Done')
+  await page.reload()
+  await expect(page.getByTestId('balance')).toHaveText('₹4,850.00')
+  await expect(page.locator('.app-shell')).toHaveAttribute('data-finish','1')
+  expect(errors).toEqual([])
+})
+
+test('mobile overview and direct send respect reduced motion',async({page})=>{
+  await page.emulateMedia({reducedMotion:'reduce'})
+  await page.setViewportSize({width:390,height:844})
+  await page.goto(home)
+  await expect(page.locator('.product canvas.ready')).toBeVisible()
+  await page.waitForLoadState('networkidle')
+  await page.screenshot({path:'docs/design/mobile.png'})
+  for(const width of [320,390,768,820,1024]){
+    await page.setViewportSize({width,height:844})
+    expect(await page.evaluate(()=>document.body.scrollWidth)).toBe(width)
+    await expect(page.getByRole('button',{name:'Send money'})).toBeInViewport({ratio:1})
+  }
+  await page.setViewportSize({width:390,height:844})
+  await click(page,'Send money')
+  await expect(page.getByRole('button',{name:'Send ₹150'})).toBeInViewport({ratio:1})
+  await click(page,'Relay home')
+  await click(page,'Scroll to explore')
+  await click(page,'Try offline payment')
+  await expect(page.getByLabel('Simulate a lost receipt')).not.toBeChecked()
+  await expect(page.getByRole('button',{name:'Bluetooth'})).toBeVisible()
+})
+
+test('fallback card and wallet work without WebGL',async({page})=>{
+  await page.addInitScript(()=>Object.defineProperty(window,'WebGL2RenderingContext',{value:undefined}))
+  await page.emulateMedia({reducedMotion:'reduce'})
+  await page.goto(home)
+  await expect(page.locator('.backup.flat')).toBeVisible()
+  await click(page,'Flip payment card')
+  await expect(page.locator('.product')).toHaveAttribute('aria-pressed','true')
+  await click(page,'Open wallet')
+  await expect(page.getByTestId('balance')).toHaveText('₹5,000.00')
+})
 
 test('wallet is usable immediately on desktop and mobile',async({page})=>{
   const errors:string[]=[]
@@ -12,19 +87,20 @@ test('wallet is usable immediately on desktop and mobile',async({page})=>{
   await page.waitForLoadState('networkidle')
   await expect(page.getByTestId('balance')).toHaveText('₹5,000.00')
   await page.evaluate(async()=>{await document.fonts.ready; await Promise.all(document.getAnimations().map(a=>a.finished))})
-  await page.screenshot({path:'docs/design/website.png'})
+  await page.screenshot({path:'docs/design/wallet.png'})
   await page.emulateMedia({reducedMotion:'reduce'})
   for (const width of [320,360,768,820,1024,390]) {
     await page.setViewportSize({width,height:844})
     expect(await page.evaluate(()=>document.body.scrollWidth)).toBe(width)
   }
-  await page.screenshot({path:'docs/design/mobile.png',fullPage:true})
+  await page.screenshot({path:'docs/design/wallet-mobile.png',fullPage:true})
   await click(page,'Metro')
   await page.getByLabel('Amount in rupees').fill('12.75')
   await click(page,'Send ₹12.75')
   const receipt=page.getByRole('dialog')
   await expect(receipt).toContainText('Metro')
   await expect(receipt).toContainText('Settled')
+  await page.screenshot({path:'docs/design/receipt.png'})
   await click(page,'Done')
   await expect(page.getByTestId('balance')).toHaveText('₹4,987.25')
   await click(page,'Activity')

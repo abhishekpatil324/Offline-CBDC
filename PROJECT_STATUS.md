@@ -21,3 +21,10 @@ The Android demo shares the illustrated card and payment-first layout. It includ
 Ran Gradle 8.11.1 testDebugUnitTest assembleDebug --offline with Java 21 and API 35. Two JVM tests passed. apksigner verify --verbose confirmed APK v2 signing and aapt confirmed the launcher. adb devices reported zero authorized phones. No emulator, visual Android or physical device acceptance testing performed. Do not claim two-phone delivery.
 
 Next verify layout and state restoration on devices, then design the API-backed enrollment and reservation flow. Replace the single synthetic preferences snapshot with an encrypted Room outbox before moving to signed transfer evidence. Keep the no-credential simulation available.
+
+## Interactive website
+The root URL opens a scrollable overview with a reversible metal card, four finishes and direct access to the wallet. The browser loads Three.js only for this overview, with a CSS fallback and support for reduced motion. The transfer form at /#wallet and activity at /#activity share the finish, IndexedDB wallet and receipt recovery workflow. The Android demo keeps the illustrated mountain pass. The new reference review and visual choices are in [the design notes](docs/design/system.md).
+
+Both workspaces passed `npm run build`. Vite reported a size warning for the lazy 3D module at 567.16 kB minified, 142.68 kB gzip. `npm test` passed four wallet cases. Browser screenshots use local demo records. Layout checks in Chrome are viewport simulations, with no physical device, radio, live payments or public hosting involved.
+
+With the loopback API and PostgreSQL running, `npm run e2e` passed all nine Chrome tests. Coverage includes card drag and keyboard control, finish persistence, guided recovery with the original purchase ID, direct send, no WebGL, reduced motion, offline submission, alternate channel recovery, cross-tab updates and the separate console settlement flow.

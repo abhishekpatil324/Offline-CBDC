@@ -2,8 +2,33 @@
 
 A payment wallet for a first-time customer or merchant. Put funds, recipient, amount and the next action in the first viewport. Keep research and test controls separate from the default payment. Use a real balance and receipt history from an isolated browser simulation. The authenticated operations console uses its own PostgreSQL ledger.
 
-## Reference analysis
-All seven local references were viewed. Times are approximate. The video palette names and swatches below describe the designs demonstrated, excluding the presenters and social media chrome. Values printed on the stills and larger swatches were transcribed. Small video labels are approximate due to compression. The separate Instagram URL was inaccessible. No source photos, code, branding, clips or audio imported.
+## Current browser design
+
+The overview opens on a card over a mountain lake. Its location suggests the payment problem, a wallet that needs to work beyond network coverage. The wallet is always one action away, or directly available at `/#wallet`. The amount, merchant, receipt and activity all come from the local simulation. The digits on the overview are a decorative suffix derived from a synthetic opening entry.
+
+### Motion reference review
+
+The second set of seven videos and the follow-up critique were reviewed locally using sampled frames. The colors below are visual descriptions. The recorded demos illustrate effects and do not establish the libraries in use. Additional public references included [MotionSites](https://motionsites.ai/), [Apple Pay](https://www.apple.com/apple-pay/) and [Red Bull](https://www.redbull.com/int-en/energydrink).
+
+|Video|What stood out|Use in RELAY|
+|---|---|---|
+|Headphones, 65 s|After roughly 36 s the product overlaps large type. A small finish picker and corner actions share the bottom edge.|One custom wordmark behind the metal, one action beside the finishes.|
+|Background gallery, 30 s|Material grain and full-frame landscapes give depth without many layers of UI.|A blue mountain plate with a darker foreground for controls.|
+|Drink cans, 18 s|Rotation isolates one object while its lighting changes.|Turn the card and shift the surrounding light when a finish changes.|
+|Flight and motion tools, 23 s|Moving through pale clouds, soft camera movement, shader light.|Native scroll drives a sticky camera. The wallet uses regular page scrolling.|
+|KAGE, 18 s|Dark silhouettes, moonlight, letters at a different depth from the scene.|Move scenery, wordmark and card on separate planes.|
+|Surf(ace), 13 s|Red, white and black editorial type. One strong focal point per view.|Use an oversized heading and short explanation for each action.|
+|Ring, 15 s|Molten gold becomes a finished object across several shots.|Keep one physical object in view as it turns to reveal the offline allowance.|
+|Design critique, 30 s|Remove repeated panels, floating badges, artificial stats and bouncing decoration.|Keep the transfer form open, align labels and numbers, reserve the strongest contrast for Send.|
+
+### Color and interaction
+
+Midnight #030810 and white #F6F8FC frame four metal finishes. The base and highlight pairs are glacier #244F84 / #A4CFFF, copper #8A3819 / #FFC9A5, jade #176157 / #9BE1D0 and graphite #4D5258 / #D7DDE2. Receipt paper uses #F9F8F3. Status is written out beside an icon. Manrope uses tabular numerals for balances and receipts.
+
+Three.js loads only for the overview. A beveled mesh with custom reflection and engraving shaders responds to pointer movement, swipes, taps and arrow keys. Without WebGL, a two-sided CSS version retains the controls. Reduced motion removes continuous rotation, interpolation and parallax. The selected finish stays in local storage, separate from purchase state. Each walkthrough configures the demo and waits for an explicit payment action.
+
+## First reference set and earlier illustrated design
+All seven initial local references were viewed. Times are approximate. The video palette names and swatches below describe the designs demonstrated, excluding the presenters and social media chrome. Values printed on the stills and larger swatches were transcribed. Small video labels are approximate due to compression. The separate Instagram URL was inaccessible. No source photos, code, branding, clips or audio imported.
 
 |Reference|Palette and technique|Application|
 |---|---|---|
@@ -17,5 +42,5 @@ All seven local references were viewed. Times are approximate. The video palette
 
 These are observed effects. A recorded example cannot establish the exact framework behind each site.
 
-## Tokens and behavior
+### Original tokens and behavior
 Use navy #0C1B36 for type, Catalina #1A3E65 for the banknote, chalk #F0D393, paper #F6F6F2 and a darker vermilion #CE361C for the primary action. Use Manrope with tabular numbers, 14–16 px UI labels, 28–34 px headings and prominent editable amounts. Space at 4, 8, 12, 16, 24, 32 and 48 px. Use an 18–24 px wallet radius, subtle elevation, thin separators and 1.8 px Lucide outlines. Keep controls reachable with keys, show focus outlines, support no-motion preferences. On phones the balance and payment stack before history. The same hues and typographic hierarchy apply to native and operator views.

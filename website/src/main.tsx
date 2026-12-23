@@ -1,15 +1,17 @@
 import { useEffect, useRef, useState, type ReactNode } from 'react'
 import { createRoot } from 'react-dom/client'
 import {
-  ArrowRight, ArrowUpRight, Bluetooth, Check, ChevronDown, ChevronRight, CircleHelp,
-  Eye, EyeOff, History, Info, Plus, QrCode, ReceiptText, Signal, WalletCards,
+  ArrowRight, ArrowUpRight, Bluetooth, Check, ChevronDown, ChevronRight,
+  Eye, EyeOff, Info, Plus, QrCode, ReceiptText, Signal,
   Wifi, WifiOff, X, Clock3, CircleAlert
 } from 'lucide-react'
 import '@fontsource-variable/manrope'
-import { Merchant } from './Artwork'
+import { Merchant, Ridges } from './Artwork'
 import { transact } from './store'
 import { available, format, paise, recipients, remaining, type Channel, type Command, type Entry, type Wallet } from './wallet'
 import './style.css'
+import './studio.css'
+import { Experience, finishes, Logotype, type Destination, type Preset } from './Experience'
 
 const repo = 'https://github.com/abhishekpatil324/Offline-CBDC'
 const methods = { Online: Wifi, Bluetooth, QR: QrCode }
@@ -21,14 +23,14 @@ function timestamp(e: Entry) {
   return new Date(e.at).toLocaleString('en-IN', {day:'numeric',month:'short',hour:'numeric',minute:'2-digit'})
 }
 
-function Sheet({title,children,close}:{title:string;children:ReactNode;close:()=>void}) {
+function Sheet({title,children,close,receipt}:{title:string;children:ReactNode;close:()=>void;receipt:boolean}) {
   const dialog = useRef<HTMLDialogElement>(null)
   useEffect(() => {
     const el = dialog.current!
     el.showModal()
     return () => el.close()
   }, [])
-  return <dialog ref={dialog} aria-label={title} onCancel={close} onClick={e=>{
+  return <dialog className={receipt?'ticket':''} ref={dialog} aria-label={title} onCancel={close} onClick={e=>{
     if (e.target === dialog.current) close()
   }}>
     <section className="sheet">
@@ -55,12 +57,14 @@ function Amount({value,setValue,choices}:{value:string;setValue:(v:string)=>void
 }
 
 function WalletCard({wallet,show,hide,onAdd}:{wallet:Wallet;show:boolean;hide:()=>void;onAdd:()=>void}) {
-  return <section className="card" aria-label="Your wallet">
-    <div className="landscape" aria-hidden="true">
-      <img className="background" src="/pass.svg" alt=""/>
-      <img key={wallet.entries.length} className="car" src="/car.svg" alt=""/>
-    </div>
-    <div className="card-brand"><img src="/relay.svg" alt=""/>RELAY</div>
+  return <section className="card" aria-label="Your wallet" onPointerMove={e=>{
+    if(e.pointerType==='mouse') {
+      const box=e.currentTarget.getBoundingClientRect()
+      e.currentTarget.style.setProperty('--cursor',((e.clientX-box.left)/box.width)*100+'%')
+    }
+  }}>
+    <Ridges/>
+    <div className="card-brand"><Logotype/><span>₹</span></div>
     <div className="balance">
       <button onClick={hide} aria-label={show?'Hide balances':'Reveal balances'}>
         Available balance {show?<Eye size={18}/>:<EyeOff size={18}/>}
@@ -93,12 +97,24 @@ function HistoryList({wallet,expanded,open,all,show}:{
   </section>
 }
 
+function route():Destination{
+  return location.hash==='#activity'?'activity':location.hash==='#wallet'?'wallet':'overview'
+}
 function App(){
   const [wallet,setWallet] = useState<Wallet>()
   const [issue,alert] = useState('')
   const [busy,block] = useState(false)
   const [modal,popup] = useState<Modal>(null)
-  const [activity,expand] = useState(false)
+  const [page,navigate] = useState(route)
+  const [finish,setFinish] = useState(()=>{
+    try { return Math.max(0, finishes.indexOf(localStorage.getItem('relay.finish')??'')) }
+    catch { return 0 }
+  })
+  function paint(i:number) {
+    setFinish(i)
+    try { localStorage.setItem('relay.finish',finishes[i]) } catch { /* The current tab still works. */ }
+  }
+  const activity=page==='activity'
   const [show,reveal] = useState(true)
   const [recipient,choose] = useState<string>(recipients[0])
   const [other,custom] = useState('')
@@ -114,6 +130,11 @@ function App(){
     transact().then(w=>setWallet(old=>old && old.revision>w.revision ? old : w)).catch(e=>alert(e.message))
   }
   useEffect(()=>{
+    function routeChanged(){navigate(route());open(null);window.scrollTo(0,0)}
+    window.addEventListener('hashchange',routeChanged)
+    return ()=>window.removeEventListener('hashchange',routeChanged)
+  },[])
+  useEffect(()=>{
     function storage(e:StorageEvent){if(e.key===updated) refresh()}
     refresh()
     window.addEventListener('storage',storage)
@@ -123,7 +144,22 @@ function App(){
 
   function open(view:Modal){ alert('');popup(view) }
   function receipt(id:string){select(id);open('receipt')}
-  function browse(all:boolean){expand(all);window.scrollTo(0,0)}
+  function browse(all:boolean){go(all?'activity':'wallet')}
+  function go(dest:Destination,preset?:Preset){
+    const change=()=>{
+      location.hash=dest
+      navigate(dest)
+      window.scrollTo(0,0)
+    }
+    if (preset && wallet) {
+      perform({type:'connect',online:false},()=>{
+        via('Bluetooth')
+        simulate(preset==='recovery')
+        price(String(Math.min(15000,remaining(wallet))/100))
+        change()
+      })
+    } else change()
+  }
   async function perform(action:Command,done:()=>void){
     if (lock.current || !wallet) return
     lock.current=true
@@ -140,6 +176,8 @@ function App(){
     } finally {lock.current=false;block(false)}
   }
   if (!wallet) return <main className="loading">{issue||'Opening your demo wallet…'}</main>
+  if(page==='overview') return <><Experience wallet={wallet} finish={finish} onFinish={paint} go={go}/>
+    {issue&&<p className="studio-error" role="alert">{issue}</p>}</>
   const current=wallet.entries.find(e=>e.id===selected)
   const lost=wallet.entries.find(e=>e.phase==='uncertain')
   const method:Channel=wallet.online?'Online':channel
@@ -167,13 +205,13 @@ function App(){
     })
   }
 
-  return <>
+  return <div className="app-shell" data-finish={finish}>
     <header><div className="bar">
-      <button className="brand" aria-label="Relay home" onClick={()=>browse(false)}><img src="/relay.svg" alt=""/>RELAY</button>
+      <button className="brand" aria-label="Relay home" onClick={()=>go('overview')}><Logotype/></button>
       <nav aria-label="Main">
-        <button aria-current={!activity?'page':undefined} onClick={()=>browse(false)}><WalletCards/> Wallet</button>
-        <button aria-current={activity?'page':undefined} onClick={()=>browse(true)}><History/> Activity</button>
-        <button onClick={()=>open('help')}><CircleHelp/> How it works</button>
+        <button aria-current={!activity?'page':undefined} onClick={()=>browse(false)}>Wallet</button>
+        <button aria-current={activity?'page':undefined} onClick={()=>browse(true)}>Activity</button>
+        <button onClick={()=>open('help')}>How it works</button>
       </nav>
       <div className="controls"><span className="demo">Demo mode</span>
         <button className={'network '+(wallet.online?'':'offline')} onClick={()=>open('method')} aria-label="Change connection">
@@ -225,7 +263,7 @@ function App(){
       <HistoryList key={String(activity)} wallet={wallet} expanded={activity} all={()=>browse(true)} show={show} open={receipt}/>
     </main>
     <footer>Simulated funds only <span>·</span> Offline-CBDC <a href={repo}>GitHub <ArrowUpRight size={14}/></a></footer>
-    {modal&&<Sheet close={()=>open(null)} title={({help:'How it works',fund:'Add demo money',method:'Payment method',recipient:'New recipient',
+    {modal&&<Sheet receipt={modal==='receipt'} close={()=>open(null)} title={({help:'How it works',fund:'Add demo money',method:'Payment method',recipient:'New recipient',
       receipt:current?.phase==='uncertain'?'Recover payment':'Receipt',allowance:'Offline allowance'})[modal]}>
       {modal==='help'&&<>
         <p>This is a local demo with simulated rupees. Choose a recipient and amount, then send. No bank or payment provider is involved.</p>
@@ -291,6 +329,6 @@ function App(){
       </>}
       {issue&&<p role="alert">{issue}</p>}
     </Sheet>}
-  </>
+  </div>
 }
 createRoot(document.getElementById('root')!).render(<App/>)
