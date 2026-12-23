@@ -10,6 +10,14 @@ Read [progress](PROJECT_STATUS.md), [decisions](DECISIONS.md), [reference implem
 
 ![RELAY interactive website](docs/design/website.png)
 
+## Try the wallet first
+
+With Node 24 and npm 11, run `npm ci --ignore-scripts` and `npm run website` at the root. Open [the wallet](http://127.0.0.1:5173). No sign-in or backend is required. Choose a demo merchant or enter a fictional name, set the amount and press **Send**.
+
+To test recovery, switch **Payment method** to Bluetooth or QR code, enable **Simulate a lost receipt** and send. Reload, open recovery, use the other channel and reconnect. Check the purchase ID and the single debit in Activity. The ₹5,000 opening credit, ₹500 offline allowance and all payments are simulated. The browser keeps its own IndexedDB history. Clearing site storage resets it. No banking, camera or radio access is used.
+
+[Mobile preview](docs/design/mobile.png) · [Design references and palette analysis](docs/design/system.md) · [Routing policy](docs/architecture/APRR.md)
+
 ## Local setup
 
 Use Java 21, PostgreSQL 17, Node 24 and npm 11. Use a dedicated test database. On Windows with Docker Desktop running, set a random local database password in the current shell and start the loopback service.
@@ -24,9 +32,9 @@ cd backend
 
 Keep the password for that volume in an untracked secret store. Generate it only for a new volume. Alternatively use a local PostgreSQL database and set RELAY_DB_URL, RELAY_DB_USER and RELAY_DB_PASSWORD. On the original Windows checkout the local tools are already installed. Use `./scripts/database.ps1` then `. ./scripts/local.ps1` at the root before the backend commands. The latter loads the local cluster environment into that shell. Stop with `./scripts/database.ps1 stop`. This alternative uses the dedicated cluster's postgres database. Keep credentials private.
 
-Run `npm ci --ignore-scripts` at the root, then `npm run website` and `npm run dashboard` in separate terminals. Open [the product site](http://127.0.0.1:5173) and [operations console](http://127.0.0.1:5174). The site is an illustrative state sequence. The console uses the Java API. [API guide](docs/api/README.md) · [Routing policy](docs/architecture/APRR.md).
+After installing web dependencies as above, run `npm run dashboard` from the root. The [operations console](http://127.0.0.1:5174) uses the [Java API](docs/api/README.md) and a separate PostgreSQL simulation. Browser wallet payments do not appear in the console.
 
-## Demo
+## Operations demo
 
 Create a disposable simulation account. Reserve ₹150, send via BLE, then choose **Accept and lose ACK**. Refresh, sign in again, recover via QR and sync the merchant twice. Inspect one settlement and a single SETTLE journal. Try a refund and inspect the compensating transfer. The channel labels simulate delivery. Running `npm run e2e` with Chrome installed and the API running exercises this sequence and regenerates screenshots.
 

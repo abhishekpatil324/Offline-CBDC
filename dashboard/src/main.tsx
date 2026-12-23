@@ -3,6 +3,7 @@ import {createRoot} from 'react-dom/client'
 import {QueryClient,QueryClientProvider,useQuery} from '@tanstack/react-query'
 import {ArrowUpRight,RefreshCw,LogOut} from 'lucide-react'
 import '@fontsource-variable/manrope'
+import mark from '../../website/public/relay.svg'
 import './style.css'
 
 type Payment={id:string,purchase:string,paise:number,state:string,channel:string,receipt:string|null,settlement:string|null,created_at:string}
@@ -13,6 +14,8 @@ type Snapshot={
   journals:{id:string,purpose:string,source:string,destination:string,paise:number,reference:string}[]
 }
 const query=new QueryClient()
+const eventName=(state:string)=>state.charAt(0)+state.slice(1).toLowerCase().replaceAll('_',' ')
+const brand=<b className="wordmark"><img src={mark} width={34} alt=""/>RELAY <span>Operations</span></b>
 const money=(n:number)=>'₹'+Math.floor(n/100).toLocaleString('en-IN')+'.'+String(n%100).padStart(2,'0')
 async function api(path:string,token='',body?:unknown){
   const response=await fetch('/api/'+path,{method:body===undefined?'GET':'POST',
@@ -62,24 +65,24 @@ function Console({token,user,logout}:{token:string,user:string,logout:()=>void})
     if(active)await api('payments/'+active.id,token,{operation,channel:operation==='RECOVER'?(active.channel==='BLE'?'QR':'BLE'):active.channel})
   })
   return <>
-    <header><b>RELAY / Operations</b><span>Local simulation · {user}</span>
+    <header>{brand}<span>Local simulation · {user}</span>
     <button aria-label="Refresh" onClick={()=>refetch()}><RefreshCw size={17}/></button>
     <button onClick={logout}><LogOut size={16}/> Sign out</button></header>
     {(issue||error)&&<p role="alert">{issue||error?.message}</p>}
     {!data&&!error&&<p>Loading ledger…</p>}
     {data&&<>
       <div className="metrics">{Object.entries({'Available':data.available,'Reserved':data.reserved,'Merchant settled':data.merchant,'Terminal headroom':data.terminal.remaining}).map(([k,v])=><div key={k}>{k}<strong>{money(v)}</strong></div>)}</div>
-      <h2>Payment lab</h2>
-      <p>One isolated customer and merchant. Each reservation enrolls a simulated device. Use whole rupees.</p>
+      <section className="lab"><div><h2>Payment lab</h2>
+      <p>Reserve funds first, then send a simulated payment.</p></div>
       <fieldset disabled={busy}>
       {pending?<button onClick={()=>submit('payments')}>Retry saved request</button>:<>
-      <input aria-label="Rupees" inputMode="numeric" value={amount} onChange={e=>price(e.target.value)}/>
+      <label className="rupees">₹<input aria-label="Rupees" inputMode="numeric" value={amount} onChange={e=>price(e.target.value)}/></label>
       <button onClick={()=>submit('reserve')}>Reserve funds</button>
       <select aria-label="Channel" value={channel} onChange={e=>via(e.target.value)}><option>BLE</option><option>QR</option></select>
-      <button className="mint" onClick={()=>submit('payments')}>Send payment <ArrowUpRight size={17}/></button></>}
-      </fieldset>
+      <button className="primary" onClick={()=>submit('payments')}>Send payment <ArrowUpRight size={17}/></button></>}
+      </fieldset></section>
       <div className="split"><section><h2>Purchases</h2>
-      <input type="search" placeholder="Filter by ID, status or channel" value={filter} onChange={e=>search(e.target.value)}/>
+      <input type="search" aria-label="Filter purchases" placeholder="Filter by ID, status or channel" value={filter} onChange={e=>search(e.target.value)}/>
       {!data.payments.length&&<p>Reserve funds and send your first payment.</p>}
       {data.payments.filter(p=>[p.id,p.purchase,p.state,p.channel].join(' ').toLowerCase().includes(filter.toLowerCase())).map(p=>
       <button className="transaction" key={p.id} aria-pressed={active?.id===p.id} onClick={()=>select(p.id)}>
@@ -87,12 +90,12 @@ function Console({token,user,logout}:{token:string,user:string,logout:()=>void})
       </button>)}</section>
       <section><h2>Intent timeline</h2>{active?<>
         <code>{active.id}</code>
-        <ol>{data.events.filter(e=>e.intent===active.id).map(e=><li key={e.version}>{e.event} · {e.channel}<small>{new Date(e.occurred_at).toLocaleTimeString()}</small></li>)}</ol>
+        <ol>{data.events.filter(e=>e.intent===active.id).map(e=><li key={e.version} className={e.event}>{eventName(e.event)} · {e.channel}<small>{new Date(e.occurred_at).toLocaleTimeString()}</small></li>)}</ol>
         {active.receipt&&<code>Receipt {active.receipt}</code>}
         {active.settlement&&<code>Settlement {active.settlement}</code>}
         <fieldset disabled={busy}>
         {active.state==='TRANSMITTED'&&<><button onClick={()=>command('ACCEPT')}>Accept</button><button onClick={()=>command('ACCEPT_LOSE_ACK')}>Accept and lose ACK</button></>}
-        {active.state==='UNCERTAIN'&&<button className="mint" onClick={()=>command('RECOVER')}>Recover via {active.channel==='BLE'?'QR':'BLE'}</button>}
+        {active.state==='UNCERTAIN'&&<button className="primary" onClick={()=>command('RECOVER')}>Recover via {active.channel==='BLE'?'QR':'BLE'}</button>}
         {['ACKNOWLEDGED','UNCERTAIN','SETTLED'].includes(active.state)&&<button onClick={()=>command('SYNC')}>{active.state==='SETTLED'?'Retry sync':'Sync merchant'}</button>}
         {active.state==='SETTLED'&&<button onClick={()=>command('REFUND')}>Simulate refund</button>}
         </fieldset>
@@ -114,11 +117,11 @@ function App(){
     catch(e){report((e as Error).message)}finally{block(false)}
   }
   return token?<Console token={token} user={user} logout={()=>{query.clear();set('')}}/>:
-    <form onSubmit={sign}><b>RELAY / Offline-CBDC</b><h1>Simulation console</h1>
+    <form onSubmit={sign}>{brand}<h1>Simulation console</h1>
     <p>Local test accounts only. Use a disposable password. Each account has a separate synthetic ledger.</p>
     <label>Username<input value={user} onChange={e=>name(e.target.value)} required pattern="[a-z0-9_]{3,40}" placeholder="Lowercase letters, numbers or _"/></label>
     <label>Password<input type="password" name="password" required minLength={12} maxLength={64} placeholder="12–64 printable ASCII characters"/></label>
-    <fieldset disabled={busy}><button className="mint" value="login">Sign in</button><button value="register">Create account</button></fieldset>
+    <fieldset disabled={busy}><button className="primary" value="login">Sign in</button><button value="register">Create account</button></fieldset>
     {issue&&<p role="alert">{issue}</p>}</form>
 }
 createRoot(document.getElementById('root')!).render(<QueryClientProvider client={query}><App/></QueryClientProvider>)

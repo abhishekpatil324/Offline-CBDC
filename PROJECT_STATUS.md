@@ -8,5 +8,9 @@ Next verify a local simulation ledger and recovery workflow, then two-phone acce
 ## Backend milestone
 Spring Boot simulation, JWT-free opaque login sessions, simulated devices, reservations, APRR policy, merchant receipt, cross-channel state recovery, concurrent settlement and reversal implemented. Maven verify on local PostgreSQL 17.12 passed 7 tests. No transport encryption, real devices, multi-user merchant roles, provider, signed credentials or authorization reclamation yet. Keep tests isolated. Website and Android under development.
 
-## Web milestone
-Both builds pass. Chrome Playwright passed 2 scenarios including an API-backed lost receipt, reload, login, alternate recovery, sync retry and refund. Inspected desktop, mobile and dashboard screenshots. Three.js bundle size and a dependency clock deprecation warning remain. No real administrator role. No claim of hardware transfer. Android platform 35, build tools 35, ADB 37.0.3 and Gradle 8.11.1 installed under .tools.
+## Wallet-first redesign
+Reviewed three images and sampled four videos locally. The separate Instagram reel could not be opened. See docs/design/system.md. Removed the chrome shader, Three.js and React Three Fiber. Original SVG artwork, receipt recovery, exact paise entry, custom demo recipients, offline caps and cross-tab updates are implemented. Browser simulation uses IndexedDB. The operations console uses its own Spring/PostgreSQL ledger. No administrative role or live payments.
+
+Verified npm run build for both workspaces, npm test (4 Vitest cases) and npm run e2e (6 Chrome tests with the local API). Inspected desktop, phone-width and console screenshots. Checks cover recovery in both directions after reload, offline submission in an already loaded tab, cross-tab balances, sync retry and refund. Browser dimensions are not physical phone measurements. The command npm run e2e regenerates public screenshots using synthetic data.
+
+Android platform 35, build tools 35, ADB 37.0.3 and Gradle 8.11.1 installed under .tools.
