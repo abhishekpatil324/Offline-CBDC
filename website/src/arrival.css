@@ -1,0 +1,50 @@
+/* The wallet shortcut remains available while the rest of the scene assembles. */
+.view canvas{display:block;width:100%;height:100%;pointer-events:none}
+.top-actions{display:flex;align-items:center;gap:18px}
+.skip,.replay{font-size:13px;height:44px}
+.replay{width:38px;opacity:.77}
+.replay:hover{opacity:1}
+.replay svg{transition:transform .36s}
+.replay:hover svg{transform:rotate(-60deg)}
+
+[data-entrance=loading] .view{background:#253d27 url(/pool.webp) center/cover}
+[data-entrance=loading] :is(.symbol,.chapters,.heroCopy,.product,.monument,.contact-shadow){visibility:hidden}
+@keyframes arrive{
+  from{opacity:0;translate:0 15px;visibility:hidden}
+  to{opacity:1;translate:0 0;visibility:visible}
+}
+@keyframes surface{
+  from{opacity:0;translate:0 15%;clip-path:inset(-5% -3% 100%)}
+  to{opacity:1;translate:0;clip-path:inset(-5% -3% -5%)}
+}
+@keyframes present-card{
+  from{opacity:0;translate:0 30%;scale:.73;visibility:hidden}
+  to{opacity:1;translate:0 0;scale:1;visibility:visible}
+}
+[data-entrance=playing] :is(.symbol,.chapters button,.heroCopy p,.dock,.explore,.drag-hint,.contact-shadow){
+  animation:arrive .58s cubic-bezier(.2,.74,.28,1) var(--cue,2.04s) backwards
+}
+.chapters button:nth-child(1){--cue:2.15s}
+.chapters button:nth-child(2){--cue:2.26s}
+.chapters button:nth-child(3){--cue:2.37s}
+.heroCopy p{--cue:2.45s}
+.dock{--cue:2.58s}
+.explore{--cue:2.72s}
+.drag-hint{--cue:4.27s}
+.contact-shadow{--cue:3.73s}
+[data-entrance=playing] .monument svg{animation:surface .91s cubic-bezier(.22,.64,.27,1) 2.94s backwards}
+[data-entrance=playing] .product{animation:present-card 1.16s cubic-bezier(.18,.7,.23,1) 3.66s backwards}
+@media(max-width:940px){
+  .top-actions{gap:8px}
+  .skip svg{display:none}
+}
+@media(max-width:760px){
+  .skip{font-size:12px;margin-right:6px}
+}
+@media(max-width:365px){
+  .top-actions{gap:4px}
+  .enter svg{display:none}
+}
+@media(prefers-reduced-motion:reduce){
+  .skip,.replay{display:none}
+}

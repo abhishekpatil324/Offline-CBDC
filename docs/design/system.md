@@ -4,7 +4,17 @@ A payment wallet for a first-time customer or merchant. Put funds, recipient, am
 
 ## Current browser design
 
-The overview opens on a card over a mountain lake. Its location suggests the payment problem, a wallet that needs to work beyond network coverage. The wallet is always one action away, or directly available at `/#wallet`. The amount, merchant, receipt and activity all come from the local simulation. The digits on the overview are a decorative suffix derived from a synthetic opening entry.
+The overview opens on a spring pool with mossy river stones and pale cherry blossoms. A separate portrait composition retains the flowers on narrow screens. The RELAY letters pick up sage water, pink petals and fine wave reflections. The wallet is always one action away, or directly available at `/#wallet`. The amount, merchant, receipt and activity all come from the local simulation. The digits on the overview are a decorative suffix derived from a synthetic opening entry.
+
+### Opening sequence
+
+In the 7.37-second reference clip, a bird crosses the scene before the lower controls enter around 3 seconds. Large background type follows around 5 seconds. Timing was estimated from a local 4 fps sample using `ffmpeg -i <clip> -vf "fps=4,scale=255:-1,tile=6x5:padding=2" -frames:v 1 review.jpg`. The clip stays outside the repository.
+
+RELAY uses a shorter, skippable sequence. The timeline starts when the artwork has decoded. Projected ripples cross the pool first, the stones appear at 0.44 seconds and the buds begin opening at 1.04 seconds. The navigation and actions arrive in sequence from 2.04 seconds. The letters appear at 2.94 seconds, followed by the turning card at 3.66 seconds. The sequence ends at 4.85 seconds. These are animation cues, not device measurements. A tap on the water triggers another ripple. Returning from the wallet bypasses the intro.
+
+The scene uses original WebP layers, a canvas for the waves, petal masks and falling petals, SVG lettering, and a WebGL card. The wallet uses the final scene only. The artwork stays close to its natural colors as the finish changes. The wallet pocket opens to show available funds, the offline portion and payments on hold. The cash counter is optional. A receipt marks a step as complete only when supported by the saved entry.
+
+For interaction references, see [Apple's Wallet transaction history](https://support.apple.com/en-mide/105009), [Wise's transfer tracker](https://wise.com/help/articles/2452305/how-do-i-check-my-transfers-status), [Codrops on ripple effects](https://tympanus.net/codrops/2021/11/22/ripple-effect-on-a-texture-with-three-js/) and [W3C's guidance on motion preferences](https://www.w3.org/WAI/WCAG21/Understanding/animation-from-interactions).
 
 ### Motion reference review
 
@@ -13,7 +23,7 @@ The second set of seven videos and the follow-up critique were reviewed locally 
 |Video|What stood out|Use in RELAY|
 |---|---|---|
 |Headphones, 65 s|After roughly 36 s the product overlaps large type. A small finish picker and corner actions share the bottom edge.|One custom wordmark behind the metal, one action beside the finishes.|
-|Background gallery, 30 s|Material grain and full-frame landscapes give depth without many layers of UI.|A blue mountain plate with a darker foreground for controls.|
+|Background gallery, 30 s|Material grain and full-frame landscapes give depth without many layers of UI.|A central opening in the foliage and darker foreground for controls.|
 |Drink cans, 18 s|Rotation isolates one object while its lighting changes.|Turn the card and shift the surrounding light when a finish changes.|
 |Flight and motion tools, 23 s|Moving through pale clouds, soft camera movement, shader light.|Native scroll drives a sticky camera. The wallet uses regular page scrolling.|
 |KAGE, 18 s|Dark silhouettes, moonlight, letters at a different depth from the scene.|Move scenery, wordmark and card on separate planes.|

@@ -1,6 +1,8 @@
 import {useEffect, useRef, useState, type CSSProperties, type PointerEvent} from 'react'
-import { ArrowDown, ArrowLeft, ArrowUp, ArrowUpRight, ArrowRight, Bluetooth, MoveHorizontal, QrCode, WalletMinimal, WifiOff } from 'lucide-react'
+import { ArrowDown, ArrowLeft, ArrowUp, ArrowUpRight, ArrowRight, Bluetooth, MoveHorizontal, QrCode, RotateCcw, WalletMinimal, WifiOff } from 'lucide-react'
 import {remaining, type Wallet} from './wallet'
+import {cardStart, useSpring} from './spring'
+import './arrival.css'
 
 export const finishes=['Glacier','Copper','Jade','Graphite']
 export type Destination='overview'|'wallet'|'activity'
@@ -15,12 +17,33 @@ export function Logotype(){
 
 function Title(){
   return <h1 className="monument" aria-label="RELAY">
-    <svg viewBox="0 0 1080 236" role="img" aria-hidden="true" preserveAspectRatio="none" fill="currentColor">
+    <svg viewBox="0 0 1080 236" role="img" aria-hidden="true" preserveAspectRatio="none">
+      <defs>
+        <linearGradient id="nacre" x2="0" y2="1">
+          <stop stopColor="#ebf6d9" stopOpacity=".92"/>
+          <stop offset=".33" stopColor="#fff6ea" stopOpacity=".86"/>
+          <stop offset=".6" stopColor="#ffdcd6" stopOpacity=".74"/>
+          <stop offset="1" stopColor="#b6dac5" stopOpacity=".51"/>
+        </linearGradient>
+        <linearGradient id="rim" x2=".85" y2=".35">
+          <stop stopColor="#fffff5"/><stop offset=".33" stopColor="#adcab2"/>
+          <stop offset=".68" stopColor="#fffbec"/><stop offset="1" stopColor="#febfbb"/>
+        </linearGradient>
+        <g id="letters">
       <path fillRule="evenodd" d="M0 235V1H119Q211 1 211 81Q211 133 166 153L224 235H146L96 161H68V235ZM68 55V109H116Q144 109 144 81Q144 55 116 55Z"/>
       <path d="M229 1H418V56H295V91H405V143H295V180H420V235H229Z"/>
       <path d="M438 1H506V177H612L588 235H438Z"/>
       <path fillRule="evenodd" d="M600 235L695 1H775L870 235H798L783 193H684L669 235ZM702 142H765L734 57Z"/>
       <path d="M815 1H894L949 92L1004 1H1080L982 151V235H914V151Z"/>
+        </g>
+        <mask id="lettering"><use href="#letters" fill="white"/></mask>
+      </defs>
+      <use href="#letters" transform="translate(0 2)" stroke="#284337" fill="none" strokeWidth="4" opacity=".65"/>
+      <use href="#letters" fill="url(#nacre)" stroke="url(#rim)" strokeWidth="1.8" strokeLinejoin="round"/>
+      <g mask="url(#lettering)" fill="none" stroke="#fff6e1">
+        {Array.from({length:13},(_,i)=><path key={i} opacity={.09+(i%3)*.045} strokeWidth={1+i%4}
+          d={'M -180 '+(140+8*i)+' q 80 '+(Math.sin(i*.8)*23)+' 170 0 t 180 0 t 185 0 t 245 0 t 185 0 t 180 0 t 220 0 t 240 0'}/>)}
+      </g>
     </svg>
   </h1>
 }
@@ -31,6 +54,7 @@ type StudioProps={
 }
 
 export function Experience({wallet,finish,onFinish,go}:StudioProps){
+  const spring=useSpring()
   const root=useRef<HTMLDivElement>(null)
   const canvas=useRef<HTMLCanvasElement>(null)
   const product=useRef<HTMLButtonElement>(null)
@@ -106,7 +130,8 @@ export function Experience({wallet,finish,onFinish,go}:StudioProps){
       }
       shift=Math.max(0,shift-dt*1.38)
       if(shift<.5) material=desired
-      const reveal=reduced?0:1-ease(sec/1.1)
+      const introTime=now/1000-spring.clock.current
+      const reveal=reduced?0:1-ease((introTime-cardStart)/1.12)
       const t=reduced?0:sec
       const x=-.18+.25*a-.22*b+tiltY*.26+.05*Math.sin(t*.65)
       const y=.34+turn*(a+b)-.51*a+.28*b+spin+tiltX*.32+.075*Math.sin(t*.49)+reveal*1.15-ease(shift)*turn*2
@@ -115,8 +140,9 @@ export function Experience({wallet,finish,onFinish,go}:StudioProps){
       host.style.setProperty('--float',(reduced?0:Math.sin(t*1.04)*2)+'px')
       host.style.setProperty('--mx',String(tiltX))
       host.style.setProperty('--my',String(tiltY))
-      if(card)card.render(x,y,z,material,light)
-      else if(product.current)product.current.style.setProperty('--yaw',y+'rad')
+      if(card){
+        if(introTime>=cardStart-.15||reduced)card.render(x,y,z,material,light)
+      }else product.current?.style.setProperty('--yaw',y+'rad')
       if(!reduced) request()
     }
     function request(){if(!frame&&active)frame=requestAnimationFrame(draw)}
@@ -197,9 +223,9 @@ export function Experience({wallet,finish,onFinish,go}:StudioProps){
     }
     go('wallet',hasLost?undefined:preset)
   }
-  return <div ref={root} className={'experience scene'+scene} data-finish={finish}>
+  return <div ref={root} className={'experience scene'+scene} data-finish={finish} data-entrance={spring.phase}>
     <div className="stage">
-      <div className="view" aria-hidden="true"/>
+      <div className="view" aria-hidden="true"><canvas ref={spring.canvas}/></div>
       <div className="veil"/>
       <div className="topbar">
         <button className="symbol" onClick={()=>scroll(0)} aria-label="Relay home"><Logotype/></button>
@@ -208,7 +234,11 @@ export function Experience({wallet,finish,onFinish,go}:StudioProps){
           <button onClick={()=>scroll(1)} aria-current={scene===1?'page':undefined}>How it works</button>
           <button onClick={()=>scroll(2)} aria-current={scene===2?'page':undefined}>Recovery</button>
         </div>
-        <button className="enter" onClick={()=>open()}><WalletMinimal size={18}/> Open wallet</button>
+        <div className="top-actions">
+          {spring.phase!=='complete'&&<button className="skip" onClick={spring.skip}>Skip intro <ArrowRight size={16}/></button>}
+          {spring.phase==='complete' && scene===0 && <button className="replay" onClick={()=>{setFace(0);spring.play()}} title="Replay intro" aria-label="Replay intro"><RotateCcw size={17}/></button>}
+          <button className="enter" onClick={()=>open()}><WalletMinimal size={18}/> Open wallet</button>
+        </div>
       </div>
       <Title/>
       <div className="contact-shadow"/>

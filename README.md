@@ -14,13 +14,15 @@ Read [progress](PROJECT_STATUS.md), [decisions](DECISIONS.md), [reference implem
 
 With Node 24 and npm 11, run `npm ci --ignore-scripts` and `npm run website` at the root. Go straight to [the wallet](http://127.0.0.1:5173/#wallet). No sign-in or backend is required. Choose a demo merchant or enter a fictional name, set the amount and press **Send**.
 
-The [interactive overview](http://127.0.0.1:5173/) has a card you can drag, tap or turn with the arrow keys. Pick a finish to change the wallet too. Scroll for two guided examples, or choose **Open wallet** at any point. Only sending from the wallet creates a payment.
+The [interactive overview](http://127.0.0.1:5173/) opens on a spring pool. Tap the water for ripples. Drag, tap or use the arrow keys to turn the card. Pick a finish to change the wallet too. Scroll for two guided examples, or choose **Open wallet** at any point. Skip the intro with Escape, scrolling or the skip button. The circular arrow replays it. The overview respects reduced motion.
+
+In the wallet, **Details** shows how much you can spend offline and what is on hold. Tap a held payment to open its receipt. **Count cash** lets you add demo notes and undo the last one. Choose **Use** to fill the amount. Only **Send** creates a payment.
 
 To test recovery, switch **Payment method** to Bluetooth or QR code, enable **Simulate a lost receipt** and send. Reload, open recovery, use the other channel and reconnect. Check the purchase ID and the single debit in Activity. The ₹5,000 opening credit, ₹500 offline allowance and all payments are simulated. The browser keeps its own IndexedDB history. Clearing site storage resets it. No banking, camera or radio access is used.
 
 ![RELAY wallet](docs/design/wallet.png)
 
-[Mobile overview](docs/design/mobile.png) · [Mobile wallet](docs/design/wallet-mobile.png) · [Receipt](docs/design/receipt.png) · [Design references and palette analysis](docs/design/system.md) · [Routing policy](docs/architecture/APRR.md)
+[Opening animation](docs/design/RELAY-spring.mp4) · [Mobile overview](docs/design/mobile.png) · [Mobile wallet](docs/design/wallet-mobile.png) · [Balance details](docs/design/balance.png) · [Cash counter](docs/design/cash.png) · [Receipt](docs/design/receipt.png) · [Design references and palette analysis](docs/design/system.md) · [Routing policy](docs/architecture/APRR.md)
 
 ## Local setup
 

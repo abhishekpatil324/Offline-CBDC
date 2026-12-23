@@ -6,9 +6,9 @@
   --f3:linear-gradient(139deg,#fff 0%,#b5bac0 29%,#313236 58%,#a1a4ac);
   --grade:none;--accent:#99c8ff;--tone:#244f84;--flare:#a4cfff;
 }
-[data-finish="1"]{--grade:hue-rotate(167deg) saturate(1.3);--accent:#ffc296;--tone:#8a3819;--flare:#ffc9a5}
-[data-finish="2"]{--grade:hue-rotate(-54deg) saturate(.72);--accent:#84f4d2;--tone:#176157;--flare:#9be1d0}
-[data-finish="3"]{--grade:grayscale(1);--accent:#e3e4e6;--tone:#4d5258;--flare:#d7dde2}
+[data-finish="1"]{--grade:sepia(.23) saturate(1.08) brightness(.98);--accent:#ffc296;--tone:#8a3819;--flare:#ffc9a5}
+[data-finish="2"]{--grade:hue-rotate(12deg) saturate(1.08);--accent:#84f4d2;--tone:#176157;--flare:#9be1d0}
+[data-finish="3"]{--grade:grayscale(.38) brightness(.91);--accent:#e3e4e6;--tone:#4d5258;--flare:#d7dde2}
 .experience{
   --progress:0;--intro:1;--depth:0;--depart:0;--raise:0;--return:0;--ending:0;--middle:0;--across:0;
   --gap:clamp(24px,4.5vw,100px);--mx:0;--my:0;--float:0px;--unit:1svh;
@@ -19,7 +19,7 @@
 .stage button:focus-visible{outline:2px solid white;outline-offset:6px}
 .view,.veil,.monument,.contact-shadow,.product,.heroCopy,.trail,.progress{position:absolute}
 .view{
-  inset:-2%;z-index:-3;background:#03122a url(/fjord.png) center/100% 100% no-repeat;
+  inset:-2%;z-index:-3;background:#273c2d var(--spring) center/100% 100% no-repeat;
   transform:translate3d(calc(var(--mx)*-1.7vw),calc(var(--my)*-1.4vh),0) scale(calc(1 + var(--depth)*.23));
   filter:var(--grade);transition:filter .8s ease;will-change:transform
 }
@@ -46,8 +46,7 @@
   transform:translate3d(calc(-50% + var(--mx)*-.8vw),calc(-1% - var(--raise)*105%),0) scale(calc(1 + var(--raise)*.65));
   opacity:var(--intro);pointer-events:none;margin:0
 }
-.monument svg{width:100%;height:100%;animation:print .9s cubic-bezier(.16,.7,.31,1)}
-@keyframes print{from{clip-path:inset(100% 0 0);transform:translateY(24%)}to{clip-path:inset(0);transform:none}}
+.monument svg{width:100%;height:100%;overflow:visible;filter:drop-shadow(0 6px 14px #071d173b)}
 .product{
   z-index:2;left:calc(50% + 21% * var(--across));top:calc(51% - var(--depart)*2%);
   width:min(37vw,58svh);aspect-ratio:1.34;
@@ -133,7 +132,6 @@
 }
 @media(max-width:760px){
   .experience{--gap:5.5vw;height:300svh}
-  .view{background-size:185% 100%;background-position:48% center}
   .veil{background:linear-gradient(180deg,#000718a6,transparent 48%,#00081980 74%,#000819e6 100%),linear-gradient(0deg,rgba(2,6,12,calc(var(--depart)*.85)) 30%,transparent 70%)}
   .topbar{height:76px}
   .wordmark{font-size:20px}

@@ -5,7 +5,7 @@ Web runtime includes React and TanStack Query (MIT), Lucide (ISC, with upstream 
 
 The Android build uses the generated Gradle 8.11.1 wrapper, Kotlin, AndroidX, Compose and Material 3 (Apache 2.0). JUnit 4.13.2 is a test-only dependency (EPL 1.0). Android SDK tools are locally licensed and excluded from version control.
 
-The browser overview uses Three.js 0.188.0 (MIT). Its card geometry, engravings and shaders were created for RELAY. The mountain lake background was generated for this project with OpenAI ImageGen.
+The browser overview uses Three.js 0.188.0 (MIT). Its card geometry, engravings, shaders, illustrative wallet and fictional demo notes were created for RELAY. The spring pool, branches and blossom backgrounds were generated for this project with OpenAI ImageGen and encoded as WebP. The user-supplied motion references are excluded.
 
 ## Three.js
 

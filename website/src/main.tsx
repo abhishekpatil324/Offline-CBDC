@@ -1,12 +1,13 @@
 import { useEffect, useRef, useState, type ReactNode } from 'react'
 import { createRoot } from 'react-dom/client'
 import {
-  ArrowRight, ArrowUpRight, Bluetooth, Check, ChevronDown, ChevronRight,
+  ArrowRight, ArrowUpRight, Banknote, Bluetooth, Check, ChevronDown, ChevronRight,
   Eye, EyeOff, Info, Plus, QrCode, ReceiptText, Signal,
   Wifi, WifiOff, X, Clock3, CircleAlert
 } from 'lucide-react'
 import '@fontsource-variable/manrope'
 import { Merchant, Ridges } from './Artwork'
+import { BalanceSheet, CashCounter, Purse, TransferPath } from './Money'
 import { transact } from './store'
 import { available, format, paise, recipients, remaining, type Channel, type Command, type Entry, type Wallet } from './wallet'
 import './style.css'
@@ -17,7 +18,7 @@ const repo = 'https://github.com/abhishekpatil324/Offline-CBDC'
 const methods = { Online: Wifi, Bluetooth, QR: QrCode }
 const names = { Online: 'Online', Bluetooth: 'Bluetooth', QR: 'QR code', Deposit: 'Wallet credit' }
 const status = { settled: 'Settled', pending: 'Pending settlement', uncertain: 'Receipt missing' }
-type Modal = 'help' | 'fund' | 'method' | 'recipient' | 'receipt' | 'allowance' | null
+type Modal = 'help' | 'fund' | 'method' | 'recipient' | 'receipt' | 'allowance' | 'balance' | 'cash' | null
 const updated = 'relay:updated'
 function timestamp(e: Entry) {
   return new Date(e.at).toLocaleString('en-IN', {day:'numeric',month:'short',hour:'numeric',minute:'2-digit'})
@@ -42,8 +43,9 @@ function Sheet({title,children,close,receipt}:{title:string;children:ReactNode;c
   </dialog>
 }
 
-function Amount({value,setValue,choices}:{value:string;setValue:(v:string)=>void;choices:number[]}) {
+function Amount({value,setValue,choices,count}:{value:string;setValue:(v:string)=>void;choices:number[];count?:()=>void}) {
   return <div className="amount">
+    {count&&<button type="button" className="count-cash" onClick={count}><Banknote size={19}/> Count cash</button>}
     <label>Amount
       <span className="field"><span>₹</span>
         <input aria-label="Amount in rupees" inputMode="decimal" placeholder="0" value={value}
@@ -56,7 +58,7 @@ function Amount({value,setValue,choices}:{value:string;setValue:(v:string)=>void
   </div>
 }
 
-function WalletCard({wallet,show,hide,onAdd}:{wallet:Wallet;show:boolean;hide:()=>void;onAdd:()=>void}) {
+function WalletCard({wallet,show,hide,onAdd,details}:{wallet:Wallet;show:boolean;hide:()=>void;onAdd:()=>void;details:()=>void}) {
   return <section className="card" aria-label="Your wallet" onPointerMove={e=>{
     if(e.pointerType==='mouse') {
       const box=e.currentTarget.getBoundingClientRect()
@@ -72,6 +74,9 @@ function WalletCard({wallet,show,hide,onAdd}:{wallet:Wallet;show:boolean;hide:()
       <strong className={available(wallet)>=1000000?'long':''} data-testid="balance">{show?format(available(wallet),true):'₹ ••••••'}</strong>
     </div>
     <button className="add" onClick={onAdd}><Plus size={17}/> Add money</button>
+    <button className="wallet-detail" onClick={details} aria-label="Balance details">
+      <Purse/><span>Details <ChevronRight size={14}/></span>
+    </button>
   </section>
 }
 
@@ -222,7 +227,7 @@ function App(){
     <main className={activity?'expanded':''}>
       {!activity&&<>
         <section className="wallet">
-          <WalletCard wallet={wallet} show={show} hide={()=>reveal(!show)} onAdd={()=>open('fund')}/>
+          <WalletCard wallet={wallet} show={show} hide={()=>reveal(!show)} onAdd={()=>open('fund')} details={()=>open('balance')}/>
           <button className="allowance" onClick={()=>open('allowance')}>
             <Signal size={19}/> Offline allowance <Info size={15}/>
             <strong>{show?format(remaining(wallet),true):'••••'}</strong>
@@ -230,7 +235,7 @@ function App(){
         </section>
         <section className="transfer">
           {lost?<div className="recovery"><CircleAlert size={36}/><h1>Receipt missing</h1>
-            <p>{format(lost.amount)} for {lost.recipient} is on hold. Recover the original receipt before sending again.</p>
+            <p>{show?format(lost.amount):'Payment'} for {lost.recipient} is on hold. Recover the original receipt before sending again.</p>
             <button className="primary" onClick={()=>receipt(lost.id)}>Open recovery <ArrowRight/></button>
           </div>:<>
             <h1>Send money</h1>
@@ -244,7 +249,7 @@ function App(){
               </button></div>
               {recipient===other&&<p className="custom-name">Sending to {recipient}</p>}
             </fieldset>
-            <Amount value={amount} setValue={price} choices={[50,100,200,500]}/>
+            <Amount value={amount} setValue={price} choices={[50,100,200,500]} count={()=>open('cash')}/>
             <div className="payment-method">
               Payment method
               <button className="select" onClick={()=>open('method')}>
@@ -264,7 +269,11 @@ function App(){
     </main>
     <footer>Simulated funds only <span>·</span> Offline-CBDC <a href={repo}>GitHub <ArrowUpRight size={14}/></a></footer>
     {modal&&<Sheet receipt={modal==='receipt'} close={()=>open(null)} title={({help:'How it works',fund:'Add demo money',method:'Payment method',recipient:'New recipient',
-      receipt:current?.phase==='uncertain'?'Recover payment':'Receipt',allowance:'Offline allowance'})[modal]}>
+      receipt:current?.phase==='uncertain'?'Recover payment':'Receipt',allowance:'Offline allowance',
+      balance:'Available balance',cash:'Count demo cash'})[modal]}>
+      {modal==='balance'&&<BalanceSheet wallet={wallet} show={show} toggle={()=>reveal(!show)} open={receipt}/>}
+      {modal==='cash'&&<CashCounter show={show} maximum={wallet.online?available(wallet):remaining(wallet)}
+        onUse={value=>{price(value);open(null)}}/>}
       {modal==='help'&&<>
         <p>This is a local demo with simulated rupees. Choose a recipient and amount, then send. No bank or payment provider is involved.</p>
         <h3>Try a network failure</h3>
@@ -274,7 +283,7 @@ function App(){
         <a href={repo+'#local-setup'}>Run locally <ArrowUpRight/></a></div>
       </>}
       {modal==='method'&&<>
-        <p>Choose a simulated connection. Offline payments use your remaining allowance of {format(remaining(wallet))}.</p>
+        <p>Choose a simulated connection. Offline payments use your remaining allowance{show?' of '+format(remaining(wallet)):''}.</p>
         {(Object.keys(methods) as Channel[]).map(c=>{
           const Symbol=methods[c]
           return <button key={c} className="choice" disabled={busy} aria-pressed={method===c} onClick={()=>connect(c)}>
@@ -313,6 +322,7 @@ function App(){
         </div>
         <h3 className="total">{format(current.amount,true)}</h3>
         <p className="recipient-name">{current.recipient}</p>
+        <TransferPath entry={current}/>
         <dl><dt>Method</dt><dd>{names[current.channel]}</dd>
         {current.recoveredVia&&<><dt>Recovered via</dt><dd>{names[current.recoveredVia]}</dd></>}
         <dt>Created</dt><dd>{timestamp(current)}</dd>

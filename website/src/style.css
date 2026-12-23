@@ -1,8 +1,10 @@
 *{box-sizing:border-box}
 :root{
+  --spring:url(/spring.webp);
   --ink:#f6f8fc;--muted:#c2cad7;--line:#f1f6ff33;--green:#8ae7be;--page:min(1080px,88vw);
   font:550 16px 'Manrope Variable',system-ui,sans-serif;color:var(--ink);background:#030810;font-variant-numeric:tabular-nums;
 }
+@media (max-aspect-ratio:4/5){:root{--spring:url(/spring-portrait.webp)}}
 body,h1,h2,h3,p,fieldset,legend{margin:0;padding:0}
 button,input,a{font:inherit;color:inherit}
 button{cursor:pointer;background:none;border:0;padding:0;display:inline-flex;align-items:center;justify-content:center;gap:8px;transition:background .16s,color .16s,border-color .16s}
@@ -14,7 +16,7 @@ a:hover{text-decoration:underline}
 .app-shell{isolation:isolate;min-height:100svh;display:flex;flex-direction:column}
 .app-shell:before{
   content:"";position:fixed;inset:0;z-index:-1;filter:var(--grade);
-  background:linear-gradient(180deg,#04091373,#030710b5 42%,#040810eb 100%),url(/fjord.png) center/cover;
+  background:linear-gradient(180deg,#040d10a8,#030b0fd4 42%,#040810ec 100%),var(--spring) center/cover;
 }
 header{border-bottom:1px solid var(--line)}
 .bar,nav,.controls,.row,footer,.card-brand,.quick,.stamp,.links{display:flex;align-items:center}

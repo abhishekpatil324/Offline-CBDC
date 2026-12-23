@@ -1,0 +1,83 @@
+/* Wallet, clasp and sliding inserts */
+.wallet-detail{position:absolute;right:4%;width:31%;top:31%;height:59%;flex-direction:column;gap:2.7cqw}
+.wallet-detail>span:last-child{
+  display:flex;align-items:center;gap:3px;color:white;font-size:clamp(12px,3cqw,16px);
+  text-shadow:0 1px 4px #000,0 0 8px #000;line-height:1.6;font-weight:700
+}
+.purse{display:block;position:relative;width:87%;aspect-ratio:1.35;transform:rotate(-8deg);filter:drop-shadow(0 8px 6px #02050954);font-size:clamp(9px,2.5cqw,14px);perspective:520px}
+.purse>span{display:block;position:absolute;border:1px solid #fff4}
+.wallet-back{background:linear-gradient(#333c41,#0c1014 12%,#040813);border-radius:12% / 15%;inset:2% 0 0}
+.insert{left:7%;width:86%;height:77%;border-radius:7% / 10%;transform-origin:bottom left;transition:transform .53s cubic-bezier(.2,.75,.3,1);font-style:normal;text-align:left;color:#fff;text-shadow:none;box-shadow:0 -2px 5px #0004;font-weight:800;letter-spacing:-.03em;padding:3% 6%;background:linear-gradient(115deg,var(--tone),var(--flare))}
+.slip{background:linear-gradient(123deg,#876449,#ffdbac);transform:translateY(-10%) rotate(-6deg)}
+.foil{transform:translateY(-4%) rotate(4deg)}
+.wallet-front{
+  inset:20% 0 0;border-radius:9% 8% 12% 12% / 18%;
+  background:repeating-linear-gradient(108deg,#fff0 0 1px,#fff1 2px),linear-gradient(143deg,#495154,#0b1015 61%,#2b343b);
+  box-shadow:inset 0 2px 1px #ffffff3d,0 4px 0 #070913;transform-origin:bottom;transition:transform .4s
+}
+.wallet-front:before{content:"";position:absolute;inset:9% 5%;border-radius:inherit;border:1px dashed #fcead260}
+.wallet-front i{position:absolute;right:-4%;top:25%;height:48%;width:37%;border-radius:100px 10px 10px 100px;background:linear-gradient(150deg,#4d585d,#10151a);border:1px solid #fff4;box-shadow:-1px 2px 4px #0007}
+.wallet-front i:after{content:"";position:absolute;left:13%;top:17%;height:66%;aspect-ratio:1;border-radius:50%;background:linear-gradient(130deg,#ffe3bf,#fbf3d5 20%,#9b6943 57%,#eec499);box-shadow:0 1px 3px #000}
+.wallet-detail:is(:hover,:focus-visible) .slip,.breakdown .slip{transform:translateY(-41%) rotate(-11deg)}
+.wallet-detail:is(:hover,:focus-visible) .foil,.breakdown .foil{transform:translateY(-29%) rotate(7deg)}
+.wallet-detail:is(:hover,:focus-visible) .wallet-front,.breakdown .wallet-front{transform:rotateX(-21deg)}
+.breakdown{text-align:center}
+.breakdown .purse{margin:62px auto 20px;width:135px;font-size:13px}
+.breakdown .insert{animation:unfold .55s ease-out backwards}
+@keyframes unfold{from{transform:translateY(5%)}}
+.breakdown h3{font-size:clamp(32px,9vw,44px);line-height:1.2}
+.toggle-amounts{color:var(--accent);font-size:14px;padding:8px 12px}
+.breakdown dl{text-align:left;border-color:var(--line)}
+.breakdown p,.breakdown dl{font-size:14px}
+.breakdown strong{margin-left:auto}
+.breakdown .choice span{overflow-wrap:anywhere}
+.breakdown .choice:hover{color:var(--accent)}
+
+/* Cash is an alternate amount input. Only Send submits a payment. */
+.amount{position:relative}
+.count-cash{position:absolute;right:0;top:-9px;font-size:14px;height:38px;color:var(--accent)}
+.count-cash:hover{text-decoration:underline}
+.cash-sum{display:flex;align-items:center;justify-content:space-between;gap:12px;margin-bottom:24px}
+.cash-sum output{font-size:clamp(27px,8vw,40px);font-weight:700;letter-spacing:-.05em}
+.cash-sum button{height:42px;font-size:14px}
+.notes{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:18px 14px}
+.note{
+  position:relative;aspect-ratio:1.86;display:flex;align-items:flex-start;justify-content:center;flex-direction:column;
+  gap:0;padding:0 10%;border-radius:7px;box-shadow:inset 0 1px 1px #fff8,0 3px 0 var(--paper-shadow),0 8px 10px #0004;
+  background:linear-gradient(115deg,#ffffff6b,transparent 45%,#fff2),var(--paper);
+  color:#12201f;transition:transform .25s;container-type:inline-size
+}
+.note:before{content:"";position:absolute;inset:7% 4%;border:1px solid #0c2a253d;border-radius:3px}
+.note b{font-size:24cqw;line-height:1.15;letter-spacing:-.06em}
+.note span,.note small{font-size:max(8px,7cqw);font-weight:800}
+.note small{letter-spacing:.14em}
+.note svg{position:absolute;right:2%;width:49%;opacity:.49;stroke-width:.85}
+.note em{position:absolute;top:-9px;right:-5px;min-width:30px;padding:4px 7px;border-radius:30px;background:#14232b;color:white;border:1px solid var(--paper);font-size:13px;font-style:normal;animation:count .22s ease-out}
+@keyframes count{from{transform:translateY(6px);opacity:0}}
+.n50{--paper:#a6d6c5;--paper-shadow:#456457}
+.n100{--paper:#cebddd;--paper-shadow:#786d88}
+.n200{--paper:#f4c58e;--paper-shadow:#916738}
+.n500{--paper:#aecbd9;--paper-shadow:#49657b}
+.note:enabled:hover{transform:translateY(-4px) rotate(-1deg)}
+.note:enabled:active{transform:translateY(1px)}
+.note:disabled{opacity:.48}
+.cash .primary{margin-top:28px}
+
+/* Receipt progress comes from the recorded purchase. */
+.journey{display:flex;list-style:none;padding:0;margin:20px -8px 16px;text-align:center}
+.journey li{position:relative;flex:1;color:#854218;font-size:12px;font-weight:700}
+.journey li.reached{color:#076743}
+.journey li+li:before{content:"";position:absolute;top:12px;right:calc(50% + 18px);width:calc(100% - 36px);border-top:1px dashed #af9f8b}
+.journey li.reached:before{border-top:2px solid currentColor;animation:connect .32s ease-out backwards;transform-origin:left}
+.journey span{display:grid;place-items:center;margin:0 auto 6px;border:1px solid;border-radius:50%;width:26px;height:26px}
+.journey .reached span{background:#12694f;color:white;border:none;animation:count .28s .16s ease-out backwards}
+.journey svg{width:16px;height:16px}
+@keyframes connect{from{transform:scaleX(0)}}
+@media(max-width:800px){
+  .count-cash{font-size:13px}
+  .journey{margin-block:14px}
+  .journey li{font-size:11px}
+  .ticket .stamp{margin-top:10px}
+  .ticket .sheet p{font-size:14px}
+  .ticket dl{gap:8px;padding-block:14px}
+}
