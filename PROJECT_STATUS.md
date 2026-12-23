@@ -14,3 +14,10 @@ Reviewed three images and sampled four videos locally. The separate Instagram re
 Verified npm run build for both workspaces, npm test (4 Vitest cases) and npm run e2e (6 Chrome tests with the local API). Inspected desktop, phone-width and console screenshots. Checks cover recovery in both directions after reload, offline submission in an already loaded tab, cross-tab balances, sync retry and refund. Browser dimensions are not physical phone measurements. The command npm run e2e regenerates public screenshots using synthetic data.
 
 Android platform 35, build tools 35, ADB 37.0.3 and Gradle 8.11.1 installed under .tools.
+
+## Native simulation
+The Android demo shares the illustrated card and payment-first layout. It includes tap-to-hide, tilt by dragging, demo recipients, one active purchase, simulated BLE/QR recovery, simulated immediate online settlement and idempotent sync. The Android simulation is separate from the web wallet and server. No real credentials or hardware transport.
+
+Ran Gradle 8.11.1 testDebugUnitTest assembleDebug --offline with Java 21 and API 35. Two JVM tests passed. apksigner verify --verbose confirmed APK v2 signing and aapt confirmed the launcher. adb devices reported zero authorized phones. No emulator, visual Android or physical device acceptance testing performed. Do not claim two-phone delivery.
+
+Next verify layout and state restoration on devices, then design the API-backed enrollment and reservation flow. Replace the single synthetic preferences snapshot with an encrypted Room outbox before moving to signed transfer evidence. Keep the no-credential simulation available.

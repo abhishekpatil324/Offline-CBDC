@@ -41,3 +41,11 @@ Create a disposable simulation account. Reserve ₹150, send via BLE, then choos
 ![Simulation console](docs/design/dashboard.png)
 
 Contributions should include a reproducible failure case and tests for balance and retry behavior. Never submit real financial records, keys or local configuration. See [third-party notes](THIRD_PARTY_NOTICES.md).
+
+## Android demo
+
+Open `android` in Android Studio with Java 21 and SDK 35. From that directory run `.\gradlew.bat testDebugUnitTest assembleDebug` or `./gradlew testDebugUnitTest assembleDebug`. The local debug APK is in `app/build/outputs/apk/debug/app-debug.apk`. Install on your own Android 8 or newer test phone using Android Studio Run or `adb install -r app/build/outputs/apk/debug/app-debug.apk` with one authorized device. The APK and debug signing key stay local.
+
+Use a preset merchant and whole rupees. Offline methods accept up to ₹500. For recovery, enable **Simulate a lost receipt**, send, close and reopen, recover by the other channel, and reconnect the merchant. Retry sync and compare collections. This single-device demo stores the current synthetic wallet and latest purchase in app preferences. It has no bank, Bluetooth, network, camera or backend integration. Never enter personal or payment information.
+
+The card illustration is shared with the website. Regenerate its Android background from the original local SVG files using `node scripts/render-wallet.mjs` at the repository root after installing dependencies and Chrome.
