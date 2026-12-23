@@ -1,0 +1,2 @@
+# Offline-CBDC
+Read PROJECT_STATUS.md and DECISIONS.md first. RELAY is the product. Keep simulation isolated and localhost only. Never enable live funds, commit credentials or track local research clones. Public repository. Check diffs and run affected tests before each milestone push. Document measurements with commands and distinguish simulations from device runs. Do not change the purchase ID to resolve a timeout. Never post through a controller or mutate a posted entry.

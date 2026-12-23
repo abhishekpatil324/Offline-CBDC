@@ -1,0 +1,2 @@
+# Third-party notes
+The projects in [source review](docs/research/repositories.md) are references only. No reuse. Maven wrapper scripts from Apache Maven Wrapper (Apache 2.0). Eclipse Temurin (GPLv2 with Classpath Exception), PostgreSQL (PostgreSQL License) and Zonky binary packaging (Apache 2.0) are local tooling, excluded from Git. Spring Boot and Maven use Apache 2.0. See published dependency metadata for transitive terms. No license is granted here for third-party brands.
