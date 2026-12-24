@@ -17,7 +17,11 @@ class PeerTransfers {
     private final LabIssuer issuer;
     private final Simulation ledger;
 
-    PeerTransfers(JdbcTemplate db,LabIssuer issuer,Simulation ledger) {
+    private final PeerControl control;
+    private final PeerWatch watch;
+    private final AndroidTrust trust;
+    PeerTransfers(JdbcTemplate db,LabIssuer issuer,Simulation ledger,PeerControl control,PeerWatch watch,AndroidTrust trust) {
+        this.control=control; this.watch=watch; this.trust=trust;
         this.db=db; this.issuer=issuer; this.ledger=ledger;
     }
     private static void check(boolean condition,String code) {
@@ -29,15 +33,28 @@ class PeerTransfers {
     private static long now() { return Instant.now().getEpochSecond(); }
 
     Map<String,String> enroll(UUID owner,String proof) {
+        return enroll(owner,proof,null,null);
+    }
+    Map<String,String> enroll(UUID owner,String proof,UUID nonce,List<String> chain) {
         Device d=enrolled(proof,issuer.encoded());
         ledger.lock(owner);
         check(d.alias().equals(db.queryForObject("select username from users where id=?",String.class,owner)),"ACCOUNT_MISMATCH");
+        var prior=one("select * from peer_devices where owner=? and id=? and not revoked and expires>?",owner,d.id(),now());
+        if(!prior.isEmpty()) {
+            check(prior.get("public_key").equals(encode(d.key().getEncoded())),"DEVICE_DENIED");
+            check(!trust.strict()||!"LAB".equals(prior.get("assurance")),"ATTESTATION_REJECTED");
+            return Map.of("certificate",(String)prior.get("certificate"));
+        }
+        check(db.queryForObject("select count(*) from peer_devices where owner=? and not revoked",Integer.class,owner)<5,"DEVICE_LIMIT");
+        if(trust.strict())control.consume(owner,d.id(),nonce);
+        String assurance=trust.verify(d.key(),nonce,chain);
         long expires=now()+30*DAY;
         String cert=issuer.sign(certificateBody(d,expires));
         db.update("""
-            insert into peer_devices(id,owner,public_key,certificate,expires) values(?,?,?,?,?)
+            insert into peer_devices(id,owner,public_key,certificate,expires,assurance) values(?,?,?,?,?,?)
             on conflict(id) do nothing
-            """,d.id(),owner,encode(d.key().getEncoded()),cert,expires);
+            """,d.id(),owner,encode(d.key().getEncoded()),cert,expires,assurance);
+        watch.record(owner,"ENROLLED",d.id(),false,null);
         var device=one("select * from peer_devices where id=? and owner=? and not revoked and expires>?",d.id(),owner,now());
         check(encode(d.key().getEncoded()).equals(device.get("public_key")),"DEVICE_DENIED");
         return Map.of("certificate",(String)device.get("certificate"));
@@ -49,6 +66,7 @@ class PeerTransfers {
         var device=one("select * from peer_devices where owner=? and id=? and not revoked and expires>?",
             owner,request.device(),time);
         check(!device.isEmpty(),"DEVICE_DENIED");
+        check(!trust.strict()||!"LAB".equals(device.get("assurance")),"ATTESTATION_REJECTED");
         reserve(request.proof(),request.id(),request.device(),request.paise(),key((String)device.get("public_key")));
         var prior=one("select * from peer_grants where id=?",request.id());
         if (!prior.isEmpty()) {
@@ -56,15 +74,14 @@ class PeerTransfers {
             return Map.of("grant",(String)prior.get("token"));
         }
         check(request.paise()>0 && request.paise()<=CAP && ledger.balance(owner,"RESERVED")+request.paise()<=200000,"RESERVE_CAP");
-        check(one("""
-            select g.id from peer_grants g where g.device=? and not exists
-            (select 1 from peer_postings p where p.grant_id=g.id)
-            """,request.device()).isEmpty(),"OUTSTANDING_GRANT");
+        var risk=control.policy(owner);
+        check(request.paise()<=risk.limit(),risk.reason());
         long expires=Math.min(time+DAY,(long)device.get("expires"));
         var token=issuer.sign(grantBody(request.id(),request.device(),request.paise(),time,expires));
         UUID journal=ledger.post(owner,"PEER_HOLD",request.id(),"AVAILABLE","RESERVED",request.paise());
         db.update("insert into peer_grants(id,owner,device,paise,expires,token,journal) values(?,?,?,?,?,?,?)",
             request.id(),owner,request.device(),request.paise(),expires,token,journal);
+        watch.record(owner,risk.limit()<CAP?"REDUCED_HOLD":"RESERVED",request.id(),false,null);
         return Map.of("grant",token);
     }
 
@@ -93,7 +110,13 @@ class PeerTransfers {
         return (UUID)row.get("owner");
     }
 
+    // The only write on this rejection path is a payer alert. It must survive the rejection.
+    private static final class ConfirmedConflict extends IllegalArgumentException {
+        ConfirmedConflict() { super("GRANT_ALREADY_SPENT"); }
+    }
+    @Transactional(noRollbackFor=ConfirmedConflict.class)
     Posted settle(UUID caller,PeerApi.Bundle b) {
+        long started=System.nanoTime();
         var posted=find(caller,b.purchase());
         if (!posted.isEmpty()) return replay(posted,b);
         Payment p=receipt(b.request(),b.payment(),b.receipt(),issuer.key(),now());
@@ -112,8 +135,16 @@ class PeerTransfers {
             b.payment().contains("."+grant.get("token")+"."),"UNKNOWN_GRANT");
         check(db.queryForObject("select count(*) from peer_devices where id in (?,?) and not revoked and expires>?",
             Integer.class,p.sender().id(),request.receiver().id(),now())==2,"DEVICE_DENIED");
+        if(trust.strict())check(db.queryForObject("""
+            select count(*) from peer_devices where id in (?,?) and assurance<>'LAB'
+            """,Integer.class,p.sender().id(),request.receiver().id())==2,"ATTESTATION_REJECTED");
+        check(one("select journal from peer_final where grant_id=? and outcome='CLOSED'",p.grant().id()).isEmpty(),"GRANT_CLOSED");
         check((long)grant.get("expires")>now(),"EXPIRED_GRANT");
-        check(one("select id from peer_postings where grant_id=?",p.grant().id()).isEmpty(),"GRANT_ALREADY_SPENT");
+        if(!one("select id from peer_postings where grant_id=?",p.grant().id()).isEmpty()) {
+            // Notify the payer even when the other receiver is the first to report the conflict.
+            watch.denied(sender,b.purchase(),"GRANT_ALREADY_SPENT");
+            throw new ConfirmedConflict();
+        }
         check(ledger.balance(sender,"RESERVED")>=p.grant().limit(),"MISSING_RESERVE");
         UUID journal=UUID.randomUUID();
         db.update("""
@@ -123,6 +154,9 @@ class PeerTransfers {
             request.paise(),b.request(),b.payment(),b.receipt());
         long unused=p.grant().limit()-request.paise();
         if (unused>0) ledger.post(sender,"PEER_CHANGE",p.grant().id(),"RESERVED","AVAILABLE",unused);
+        int ms=(int)((System.nanoTime()-started)/1_000_000L);
+        watch.record(sender,"SENT",request.purchase(),false,ms);
+        watch.record(recipient,"RECEIVED",request.purchase(),false,ms);
         return new Posted(journal,request.purchase(),request.paise(),b.receipt(),PeerProof.hash(b.payment()));
     }
 
@@ -135,11 +169,13 @@ class PeerTransfers {
     void revoke(UUID owner,UUID device) {
         ledger.lock(owner);
         check(db.update("update peer_devices set revoked=true where owner=? and id=?",owner,device)==1,"DEVICE_DENIED");
+        watch.record(owner,"REVOKED",device,false,null);
         db.update("delete from sessions where owner=?",owner);
     }
     Map<String,Object> summary(UUID owner) {
         ledger.lock(owner);
         return Map.of("available",ledger.balance(owner,"AVAILABLE"),"reserved",ledger.balance(owner,"RESERVED"),
+            "policy",control.policy(owner),
             "devices",db.queryForList("select id,revoked,expires from peer_devices where owner=?",owner),
             "transfers",db.queryForList("""
                 select purchase,id,paise,(receiver=?) incoming,posted_at from peer_postings

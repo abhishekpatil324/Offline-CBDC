@@ -2,58 +2,114 @@ package dev.offlinecbdc.relay
 
 import dev.offlinecbdc.protocol.PeerProof as Proof
 import org.json.JSONObject
+import org.json.JSONArray
+import dev.offlinecbdc.protocol.PeerLimits
 import java.security.Signature
 import java.util.UUID
 
-/** One pending transaction. Its signed frames survive rotation, app death and transport changes. */
+/** One visible exchange and a bounded queue in the same atomic encrypted snapshot. */
 data class PhoneState(
     val version:Long=0, val device:UUID=UUID.randomUUID(), val username:String="", val issuer:String="",
     val cert:String="", val hold:String="", val grant:String="", val receiver:Boolean=false,
     val request:String="", val payment:String="", val ack:String="", val spent:Set<String> = emptySet(),
-    val last:String=""
+    val last:String="", val queued:List<Exchange> = emptyList(), val extra:List<String> = emptyList(),
+    val history:List<String> = emptyList(), val clock:ClockAnchor=ClockAnchor(), val revoked:Boolean=false,
+    val keyName:String="relay.peer.signing.v1", val archived:List<String> = emptyList()
 ) {
     val root get()=Proof.key(issuer)
     val purchase get()=request.split('.')[1]
     val outgoing get()=if (receiver) ack.ifEmpty { request } else payment
     val pending get()=request.isNotEmpty()
 
+    val grants get()=listOf(grant).filter { it.isNotEmpty() }+extra
+    val active get()=Exchange(request,payment,ack,receiver)
+    val work get()=(if(payment.isNotEmpty()) listOf(active) else emptyList())+queued
+    val availableSlot get()=queued.size<8 && !pending && !revoked && hold.isEmpty()
+    fun withGrants(values:List<String>):PhoneState {
+        require(values.size<=PeerLimits.MAX_OPEN && values.distinctBy {it.split('.')[1]}.size==values.size)
+        return copy(grant=values.firstOrNull().orEmpty(),extra=values.drop(1))
+    }
+    fun park():PhoneState {
+        require(payment.isNotEmpty() && queued.size<8 && (!receiver || ack.isNotEmpty()))
+        return copy(request="",payment="",ack="",receiver=false,queued=queued+active)
+    }
+    fun resume(id:String):PhoneState {
+        require(!pending)
+        val item=queued.single{it.id==id}
+        return copy(request=item.request,payment=item.payment,ack=item.ack,receiver=item.receiver,queued=queued-item)
+    }
+    fun archive(now:Long):PhoneState {
+        require(pending && receiver && payment.isEmpty() && ack.isEmpty())
+        require(now>request.split('.')[3].toLong()+Proof.WINDOW)
+        val line="Expired request · $purchase"
+        return copy(request="",receiver=false,spent=spent+purchase,last=line,history=(listOf(line)+history).take(50),
+            archived=(listOf(request)+archived).take(50))
+    }
+    fun focus(item:Exchange)=copy(request=item.request,payment=item.payment,ack=item.ack,receiver=item.receiver)
+    fun applied(item:Exchange,done:PhoneState):PhoneState {
+        require(item in work && !done.pending && item.id in done.spent)
+        if(pending && purchase==item.id)return done
+        return copy(queued=queued-item,spent=done.spent,last=done.last,history=done.history)
+    }
+
     fun serialize():String=JSONObject().apply {
+        put("queue",JSONArray().apply{queued.forEach{put(it.json())}})
+        put("extra",JSONArray(extra));put("history",JSONArray(history));put("archived",JSONArray(archived))
+        put("epoch",clock.epoch);put("elapsed",clock.elapsed);put("boot",clock.boot)
+        put("revoked",revoked);put("keyName",keyName)
         put("device",device.toString());put("username",username);put("issuer",issuer);put("cert",cert)
         put("hold",hold);put("grant",grant);put("receiver",receiver);put("request",request)
         put("payment",payment);put("ack",ack);put("spent",spent.joinToString(","));put("last",last)
     }.toString()
     companion object {
         fun parse(version:Long,text:String):PhoneState=with(JSONObject(text)) {
+            fun strings(name:String)=optJSONArray(name)?.let { a->List(a.length()){a.getString(it)} }.orEmpty()
             PhoneState(version,UUID.fromString(getString("device")),getString("username"),getString("issuer"),
-                getString("cert"),getString("hold"),getString("grant"),getBoolean("receiver"),
+                getString("cert"),getString("hold").takeUnless { proof ->
+                    // An older snapshot kept the matching reservation after receiving its grant.
+                    proof.isNotEmpty() && getString("grant").isNotEmpty() &&
+                        proof.split('.')[1]==getString("grant").split('.')[1]
+                }.orEmpty(),getString("grant"),getBoolean("receiver"),
                 getString("request"),getString("payment"),getString("ack"),
-                getString("spent").split(',').filter { it.isNotEmpty() }.toSet(),getString("last"))
+                getString("spent").split(',').filter { it.isNotEmpty() }.toSet(),getString("last"),
+                optJSONArray("queue")?.let { a->List(a.length()){Exchange.parse(a.getJSONObject(it))} }.orEmpty(),
+                strings("extra"),strings("history"),ClockAnchor(optLong("epoch"),optLong("elapsed"),optInt("boot",-1)),
+                optBoolean("revoked"),optString("keyName","relay.peer.signing.v1"),strings("archived"))
         }
     }
 
     fun receive(amount:Long,now:Long,signer:Signature):PhoneState {
-        require(!pending && amount in 1..Proof.CAP)
+        require(availableSlot && amount in 1..Proof.CAP)
+        require(queued.filter{it.receiver}.sumOf{it.paise}+amount<=100000L)
         val frame=Proof.sign(Proof.requestBody(UUID.randomUUID(),amount,now,cert),signer)
         require(Proof.request(frame,root,now).receiver().id()==device)
         return copy(receiver=true,request=frame)
     }
     fun reviewRequest(frame:String,now:Long):Proof.Request {
-        require(!pending && grant.isNotEmpty())
+        require(availableSlot && grant.isNotEmpty())
         val invoice=Proof.request(frame,root,now)
-        val authorization=Proof.grant(grant,root,now)
-        require(invoice.purchase().toString() !in spent && invoice.receiver().id()!=device &&
+        val authorization=Proof.grant(selectGrant(invoice.paise(),now),root,now)
+        require(invoice.purchase().toString() !in spent && queued.none { it.id==invoice.purchase().toString() } && invoice.receiver().id()!=device &&
             invoice.receiver().alias()!=username && authorization.device()==device && invoice.paise()<=authorization.limit())
         return invoice
     }
+    private fun selectGrant(amount:Long,now:Long):String {
+        return requireNotNull(grants.mapNotNull { raw ->
+            val g=runCatching{Proof.grant(raw,root,now)}.getOrNull() ?: return@mapNotNull null
+            val limit=PeerLimits.spend(g,now)
+            if(limit>=amount && g.device()==device) raw to limit else null
+        }.minByOrNull{it.second}?.first)
+    }
     fun pay(frame:String,now:Long,signer:Signature):PhoneState {
-        reviewRequest(frame,now)
-        val signed=Proof.sign(Proof.paymentBody(frame,now,cert,grant),signer)
+        val invoice=reviewRequest(frame,now)
+        val selected=selectGrant(invoice.paise(),now)
+        val signed=Proof.sign(Proof.paymentBody(frame,now,cert,selected),signer)
         require(Proof.payment(frame,signed,root,now).sender().id()==device)
         // Consume the authorization in the same encrypted write as the outgoing payment.
-        return copy(grant="",hold="",receiver=false,request=frame,payment=signed)
+        return withGrants(grants-selected).copy(hold="",receiver=false,request=frame,payment=signed)
     }
     fun reviewPayment(frame:String,now:Long):Proof.Payment {
-        require(receiver && pending && payment.isEmpty() && purchase !in spent)
+        require(!revoked && receiver && pending && payment.isEmpty() && purchase !in spent)
         require(Proof.request(request,root,now).receiver().id()==device)
         return Proof.payment(request,frame,root,now)
     }
@@ -78,6 +134,7 @@ data class PhoneState(
         val record=UUID.fromString(result.getString("id"))
         Proof.confirmPosted(result.getString("proof"),Proof.postedBody(record,UUID.fromString(purchase),
             p.request().paise(),Proof.hash(payment),received),root)
-        return copy(request="",payment="",ack="",receiver=false,spent=spent+purchase,last="Settled · $purchase\nJournal $record")
+        val line="Settled · $purchase\nJournal $record"
+        return copy(request="",payment="",ack="",receiver=false,spent=spent+purchase,last=line,history=(listOf(line)+history).take(50))
     }
 }

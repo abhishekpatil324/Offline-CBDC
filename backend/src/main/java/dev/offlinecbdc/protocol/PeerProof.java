@@ -79,6 +79,23 @@ public final class PeerProof {
         return UUID.fromString(raw);
     }
 
+    public static String checkpoint(UUID device,UUID nonce,long time,UUID grant,String status) {
+        require(Set.of("CLOCK","OPEN","CLOSED","SETTLED","EXPIRED","UNKNOWN","REVOKED").contains(status));
+        return "T1."+device+"."+nonce+"."+time+"."+(grant==null?"none":grant)+"."+status;
+    }
+    public static void verifyCheckpoint(String wire,String expected,PublicKey issuer) {
+        fields(wire,"T1",7);
+        require(wire.startsWith(expected+"."));
+        verify(wire,issuer);
+    }
+    public static String renewal(UUID device,UUID nonce,String certificate) {
+        return "N1."+device+"."+nonce+"."+hash(certificate);
+    }
+    public static void verifyRenewal(String wire,String expected,PublicKey device) {
+        fields(wire,"N1",5);
+        require(wire.startsWith(expected+"."));
+        verify(wire,device);
+    }
     public static String enrollment(UUID device,String alias,String publicKey,String issuer) {
         return "E1."+device+"."+alias+"."+publicKey+"."+hash(issuer);
     }
@@ -146,7 +163,7 @@ public final class PeerProof {
         long time=number(f[2]);
         require(g.device.equals(payer.id) && !r.receiver.id.equals(payer.id) && !r.receiver.alias.equals(payer.alias));
         require(time>=r.issued-60 && time<=r.issued+WINDOW && time<=now+60 &&
-            time>=g.issued-60 && time<g.expires && r.paise<=g.limit);
+            time>=g.issued-60 && time<g.expires && r.paise<=PeerLimits.spend(g,time));
         return new Payment(r,payer,g,time);
     }
     public static String receiptBody(String payment,long time) {

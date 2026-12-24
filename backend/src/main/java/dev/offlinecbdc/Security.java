@@ -47,7 +47,8 @@ class Security {
                         throws IOException, ServletException {
                     res.setHeader("X-Request-Id",UUID.randomUUID().toString());
                     if ("POST".equals(req.getMethod()) && req.getRequestURI().startsWith("/api/peer/") &&
-                        (req.getContentLengthLong()<0 || req.getContentLengthLong()>4096)) {
+                        (req.getContentLengthLong()<0 || req.getContentLengthLong()>
+                            ("/api/peer/devices".equals(req.getRequestURI())?32768:4096))) {
                         error(res,413,"BOUNDED_BODY_REQUIRED");
                         return;
                     }

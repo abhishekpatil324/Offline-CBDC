@@ -60,6 +60,8 @@ Open the [setup and acceptance guide](docs/architecture/phone-transfers.md) to e
 
 The peer lab requires Android 11+ for secure signing and Android 12+ with compatible hardware for Bluetooth LE. QR exchange is available independently. The phone uses loopback over an authorized USB debugging connection during enrollment and reconciliation. Keep live credentials off this machine. Hardware behavior requires a device run.
 
+The lab can queue multiple payments with distinct grants. [Operations](http://127.0.0.1:5174) now shows outstanding allowances, device trust, review cases, ledger checks and processing times for your account. See the [pre-device experiments](docs/research/pre-device.md) for the reproducible recovery and load tests.
+
 ## Android demo
 
 Open `android` in Android Studio with Java 21 and SDK 35. From that directory run `.\gradlew.bat testDebugUnitTest assembleDebug` or `./gradlew testDebugUnitTest assembleDebug`. The local debug APK is in `app/build/outputs/apk/debug/app-debug.apk`. Install on your own Android 8 or newer test phone using Android Studio Run or `adb install -r app/build/outputs/apk/debug/app-debug.apk` with one authorized device. The APK and debug signing key stay local.

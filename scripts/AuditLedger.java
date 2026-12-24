@@ -43,14 +43,21 @@ public class AuditLedger {
                 or not exists(select 1 from ledger_entries e where e.journal=p.id and e.owner=p.receiver
                     and e.bucket='AVAILABLE' and e.delta=p.paise)
                 """);
+            long terminalErrors=count(db,"""
+                select count(*) from peer_final f join peer_grants g on g.id=f.grant_id
+                left join peer_postings p on p.grant_id=g.id
+                left join ledger_journals j on j.owner=g.owner and j.reference=g.id and j.purpose='PEER_CLOSE'
+                where (f.outcome='SETTLED' and (p.id is distinct from f.journal or j.id is not null))
+                   or (f.outcome='CLOSED' and (j.id is distinct from f.journal or p.id is not null or j.paise<>g.paise))
+                """);
             long crossMode=count(db,"""
                 select count(*) from users u join ledger_accounts a on u.id=a.owner where u.mode<>'SIMULATION'
                 """);
             db.rollback();
             System.out.printf("Journals %d, peer transfers %d, unbalanced %d, negative balances %d, "+
-                "incorrect hold releases %d, incorrect counterparties %d, cross-mode accounts %d%n",
-                journals,posts,unbalanced,negative,invalidHolds,wrongOwner,crossMode);
-            if(unbalanced+negative+invalidHolds+wrongOwner+crossMode!=0)
+                "incorrect hold releases %d, incorrect counterparties %d, terminal errors %d, cross-mode accounts %d%n",
+                journals,posts,unbalanced,negative,invalidHolds,wrongOwner,terminalErrors,crossMode);
+            if(unbalanced+negative+invalidHolds+wrongOwner+terminalErrors+crossMode!=0)
                 throw new IllegalStateException("Ledger audit failed");
         }
     }

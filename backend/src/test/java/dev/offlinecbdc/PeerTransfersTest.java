@@ -24,6 +24,7 @@ class PeerTransfersTest {
     @TestConfiguration static class Fixture {
         @Bean @Primary LabIssuer labRoot() throws Exception { return new LabIssuer(pair()); }
     }
+    @Autowired PeerControl control;
     @Autowired LabIssuer issuer;
     @Autowired Accounts accounts;
     @Autowired PeerTransfers service;
@@ -141,6 +142,87 @@ class PeerTransfersTest {
         confirmPosted(evidence.get("proof").asText(),postedBody(journal,b.purchase(),20000,PeerProof.hash(b.payment()),b.receipt()),issuer.key());
         assertEquals(409,send("purchases/"+b.purchase(),newPhone().user,null).statusCode());
     }
+    @Test void policyLimitsMultipleGrantsAndRejectsWrongClock() throws Exception {
+        assertEquals(25000,control.policy(payer.user).limit());
+        for(long size:new long[]{25000,10000}) {
+            var ref=UUID.randomUUID();
+            var h=new PeerApi.Hold(ref,payer.device,size,signed(payer.keys,reserveBody(ref,payer.device,size)));
+            assertEquals(service.hold(payer.user,h),service.hold(payer.user,h));
+        }
+        assertEquals(0,control.policy(payer.user).limit());
+        UUID extra=UUID.randomUUID();
+        var fourth=new PeerApi.Hold(extra,payer.device,1,signed(payer.keys,reserveBody(extra,payer.device,1)));
+        assertThrows(IllegalArgumentException.class,()->service.hold(payer.user,fourth));
+        assertEquals(55000,balance(payer,"RESERVED"));
+        var nonce=UUID.randomUUID();
+        var reply=control.checkpoint(payer.user,payer.device,nonce,hold.id());
+        long t=(long)reply.get("time");
+        verifyCheckpoint((String)reply.get("proof"),checkpoint(payer.device,nonce,t,hold.id(),"OPEN"),issuer.key());
+        assertThrows(IllegalArgumentException.class,()->verifyCheckpoint((String)reply.get("proof"),
+            checkpoint(payer.device,UUID.randomUUID(),t,hold.id(),"OPEN"),issuer.key()));
+        assertEquals("UNKNOWN",control.checkpoint(receiver.user,payer.device,nonce,hold.id()).get("status"));
+        assertThrows(IllegalArgumentException.class,()->control.close(payer.user,hold.id()));
+    }
+
+    @Test void historicalExpiredHoldClosesExactlyOnceAfterReviewWindow() throws Exception {
+        // Seed a historical reservation with an authentic expired grant. Never edit posted rows.
+        UUID ref=UUID.randomUUID();
+        long exp=time()-3700;
+        var journal=simulation.post(payer.user,"PEER_HOLD",ref,"AVAILABLE","RESERVED",1000);
+        var token=issuer.sign(grantBody(ref,payer.device,1000,exp-DAY,exp));
+        db.update("insert into peer_grants(id,owner,device,paise,expires,token,journal) values(?,?,?,?,?,?,?)",
+            ref,payer.user,payer.device,1000,exp,token,journal);
+        assertEquals("RISK_HOLD",control.policy(payer.user).reason());
+        assertThrows(IllegalArgumentException.class,()->control.close(receiver.user,ref));
+        control.dispute(payer.user,ref);
+        assertEquals("OPEN_DISPUTE",assertThrows(IllegalArgumentException.class,()->control.close(payer.user,ref)).getMessage());
+        control.acknowledge(payer.user,db.queryForObject("select id from peer_events where owner=? and reference=? and kind='DISPUTE'",
+            Long.class,payer.user,ref));
+        var released=control.close(payer.user,ref);
+        assertEquals(released,control.close(payer.user,ref));
+        assertEquals(20000,balance(payer,"RESERVED"));
+        assertEquals(480000,balance(payer,"AVAILABLE"));
+        assertEquals("CLOSED",control.checkpoint(payer.user,payer.device,UUID.randomUUID(),ref).get("status"));
+        assertThrows(DataAccessException.class,()->db.update("delete from peer_final where grant_id=?",ref));
+        var b=exchange(receiver,15000);
+        service.settle(receiver.user,b);
+        assertThrows(IllegalArgumentException.class,()->control.close(payer.user,hold.id()));
+    }
+
+    @Test void reviewsAndAlertsAreScopedAndDoNotMoveFunds() throws Exception {
+        assertEquals(409,send("disputes/"+hold.id(),receiver.user,Map.of()).statusCode());
+        assertEquals(200,send("disputes/"+hold.id(),payer.user,Map.of()).statusCode());
+        var view=json.readTree(send("operations",payer.user,null).body());
+        var item=view.path("timeline").get(0);
+        assertTrue(item.path("pending").asBoolean());
+        assertEquals(0,view.path("integrity").path("invalid").asInt(-1));
+        var path="reviews/"+item.path("id").asLong()+"/ack";
+        assertEquals(409,send(path,receiver.user,Map.of()).statusCode());
+        assertEquals(200,send(path,payer.user,Map.of()).statusCode());
+        assertEquals(20000,balance(payer,"RESERVED"));
+        var other=newPhone();
+        var first=exchange(receiver,10000);
+        var second=exchange(other,10000);
+        service.settle(payer.user,first);
+        assertEquals(409,send("sync",other.user,second).statusCode());
+        assertEquals(409,send("sync",payer.user,second).statusCode());
+        assertEquals("RISK_HOLD",control.policy(payer.user).reason());
+        assertEquals(1,db.queryForObject("select count(*) from peer_events where owner=? and kind='GRANT_ALREADY_SPENT'",Integer.class,payer.user));
+    }
+
+    @Test void renewalNeedsCurrentKeyFreshNonceAndActiveDevice() throws Exception {
+        UUID n=(UUID)control.challenge(payer.user,payer.device).get("nonce");
+        String body=renewal(payer.device,n,payer.certificate);
+        var wrong=new PeerApi.Renew(n,signed(receiver.keys,body));
+        assertThrows(IllegalArgumentException.class,()->control.renew(payer.user,payer.device,wrong));
+        var valid=new PeerApi.Renew(n,signed(payer.keys,body));
+        var renewal=control.renew(payer.user,payer.device,valid).get("certificate");
+        assertEquals(payer.device,certificate(renewal,issuer.key(),time()).id());
+        assertThrows(IllegalArgumentException.class,()->control.renew(payer.user,payer.device,valid));
+        service.revoke(payer.user,payer.device);
+        assertThrows(IllegalArgumentException.class,()->control.renew(payer.user,payer.device,valid));
+    }
+
     @Test void clonedGrantRaceAcrossTwoRecipients() throws Exception {
         Phone other=newPhone();
         var left=exchange(receiver,20000);

@@ -38,3 +38,7 @@ The optional Android checkout module resolves Razorpay Checkout 1.6.41 from Mave
 ## QR readers and test fixtures
 
 The browser uses [jsQR](https://github.com/cozmo/jsQR) (Apache 2.0). Browser tests generate fictional QR inputs with [node-qrcode](https://github.com/soldair/node-qrcode) (MIT). Android uses [ZXing](https://github.com/zxing/zxing) and [ZXing Android Embedded](https://github.com/journeyapps/zxing-android-embedded) (Apache 2.0). AndroidX Room provides local persistence. Their respective licenses and notices apply.
+
+## Android certificate evidence
+
+The backend uses Bouncy Castle Java 1.87 for ASN.1 parsing and test-only certificate generation. See the [Bouncy Castle license](https://www.bouncycastle.org/licence.html). No attestation roots, private keys or revocation lists are distributed with this repository.

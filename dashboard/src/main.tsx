@@ -6,6 +6,7 @@ import '@fontsource-variable/manrope'
 import mark from '../../website/public/relay.svg'
 import './style.css'
 import {CheckoutDesk} from './CheckoutDesk'
+import {PeerMonitor} from './PeerMonitor'
 
 type Payment={id:string,purchase:string,paise:number,state:string,channel:string,receipt:string|null,settlement:string|null,created_at:string}
 type Snapshot={
@@ -28,7 +29,8 @@ async function api(path:string,token='',body?:unknown){
   return data
 }
 function Console({token,user,logout}:{token:string,user:string,logout:()=>void}){
-  const {data,error,refetch}=useQuery<Snapshot>({queryKey:['snapshot',user],queryFn:()=>api('state',token),retry:false})
+  const {data,error,refetch}=useQuery<Snapshot>({queryKey:['snapshot',user],queryFn:()=>api('state',token),retry:false,refetchInterval:10000})
+  const refreshAll=()=>Promise.all([refetch(),query.invalidateQueries({queryKey:['operations',user]})])
   const [busy,setBusy]=useState(false),[issue,setIssue]=useState('')
   const [selected,select]=useState(''),[filter,search]=useState('')
   const [revoking,review]=useState('')
@@ -38,7 +40,7 @@ function Console({token,user,logout}:{token:string,user:string,logout:()=>void})
   const [pending,setPending]=useState(()=>localStorage.getItem(pendingKey))
   async function execute(fn:()=>Promise<void>){
     setBusy(true);setIssue('')
-    try {await fn();await refetch()}catch(e){setIssue((e as Error).message)}
+    try {await fn();await refreshAll()}catch(e){setIssue((e as Error).message)}
     finally{setBusy(false)}
   }
   function submit(kind:'reserve'|'payments'){
@@ -69,7 +71,7 @@ function Console({token,user,logout}:{token:string,user:string,logout:()=>void})
   })
   return <>
     <header>{brand}<span>Local simulation · {user}</span>
-    <button aria-label="Refresh" onClick={()=>refetch()}><RefreshCw size={17}/></button>
+    <button aria-label="Refresh" onClick={()=>void refreshAll()}><RefreshCw size={17}/></button>
     <button onClick={logout}><LogOut size={16}/> Sign out</button></header>
     {(issue||error)&&<p role="alert">{issue||error?.message}</p>}
     {!data&&!error&&<p>Loading ledger…</p>}
@@ -103,6 +105,7 @@ function Console({token,user,logout}:{token:string,user:string,logout:()=>void})
         {active.state==='SETTLED'&&<button onClick={()=>command('REFUND')}>Simulate refund</button>}
         </fieldset>
       </>:<p>Select a purchase to inspect the evidence.</p>}</section></div>
+      <PeerMonitor user={user} token={token} api={api} money={money} refresh={()=>void refetch()}/>
       {!!data.peerDevices?.length&&<section>
         <h2>Offline devices</h2>
         <p>Match the ID shown on the phone. Revocation blocks new settlements from that device and ends all your sessions.</p>

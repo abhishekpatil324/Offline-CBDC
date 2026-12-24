@@ -1,0 +1,155 @@
+package dev.offlinecbdc;
+
+import dev.offlinecbdc.protocol.PeerLimits;
+import static dev.offlinecbdc.protocol.PeerProof.*;
+import java.time.Instant;
+import java.util.*;
+import org.springframework.boot.autoconfigure.condition.ConditionalOnProperty;
+import org.springframework.jdbc.core.JdbcTemplate;
+import org.springframework.stereotype.Service;
+import org.springframework.transaction.annotation.Transactional;
+
+@Service
+@Transactional
+@ConditionalOnProperty(name="relay.mode",havingValue="SIMULATION")
+class PeerControl {
+    private final JdbcTemplate db;
+    private final Simulation ledger;
+    private final LabIssuer issuer;
+    private final PeerWatch watch;
+    private final AndroidTrust trust;
+    PeerControl(JdbcTemplate db,Simulation ledger,LabIssuer issuer,PeerWatch watch,AndroidTrust trust) {
+        this.db=db;this.ledger=ledger;this.issuer=issuer;this.watch=watch;this.trust=trust;
+    }
+    private long now(){return Instant.now().getEpochSecond();}
+    private static void check(boolean ok,String error){ if(!ok)throw new IllegalArgumentException(error); }
+
+    Map<String,Object> challenge(UUID owner,UUID device) {
+        ledger.lock(owner);
+        db.update("delete from peer_challenges where owner=? and expires<=?",owner,now());
+        check(db.queryForObject("select count(*) from peer_challenges where owner=?",Integer.class,owner)<8,"VELOCITY_LIMIT");
+        var nonce=UUID.randomUUID();
+        db.update("""
+            insert into peer_challenges(owner,device,nonce,expires) values(?,?,?,?)
+            on conflict(owner,device) do update set nonce=excluded.nonce,expires=excluded.expires
+            """,owner,device,nonce,now()+300);
+        return Map.of("nonce",nonce,"strict",trust.strict());
+    }
+    void consume(UUID owner,UUID device,UUID nonce) {
+        check(db.update("delete from peer_challenges where owner=? and device=? and nonce=? and expires>?",
+            owner,device,nonce,now())==1,"CHALLENGE_EXPIRED");
+    }
+    Map<String,String> renew(UUID owner,UUID id,PeerApi.Renew input) {
+        ledger.lock(owner);
+        var rows=db.queryForList("select * from peer_devices where id=? and owner=? and not revoked",id,owner);
+        check(!rows.isEmpty(),"DEVICE_DENIED");
+        var row=rows.getFirst();
+        check(!trust.strict() || !"LAB".equals(row.get("assurance")),"ATTESTATION_REJECTED");
+        consume(owner,id,input.nonce());
+        var pub=key((String)row.get("public_key"));
+        verifyRenewal(input.proof(),renewal(id,input.nonce(),(String)row.get("certificate")),pub);
+        String alias=db.queryForObject("select username from users where id=?",String.class,owner);
+        long exp=now()+30*DAY;
+        String cert=issuer.sign(certificateBody(new Device(id,alias,pub,exp),exp));
+        db.update("update peer_devices set certificate=?,expires=? where id=?",cert,exp,id);
+        watch.record(owner,"RENEWED",id,false,null);
+        return Map.of("certificate",cert);
+    }
+    record Policy(long limit,String reason,int active,int recent) {}
+    Policy policy(UUID owner) {
+        var stats=db.queryForMap("""
+            select count(*) n,count(*) filter(where expires<=?) expired from peer_open where owner=?
+            """,now(),owner);
+        int open=((Number)stats.get("n")).intValue();
+        int recent=db.queryForObject("""
+            select count(*) from ledger_journals where owner=? and purpose='PEER_HOLD'
+              and posted_at>=now()-interval '10 minutes'
+            """,Integer.class,owner);
+        boolean blocked=watch.frozen(owner) || ((Number)stats.get("expired")).longValue()>0;
+        long limit=PeerLimits.reserve(open,recent,blocked);
+        return new Policy(limit,blocked?"RISK_HOLD":recent>=6?"VELOCITY_LIMIT":open>=PeerLimits.MAX_OPEN?
+            "OUTSTANDING_GRANT":limit<CAP?"REDUCED_LIMIT":"STANDARD",open,recent);
+    }
+
+    Map<String,Object> checkpoint(UUID owner,UUID device,UUID nonce,UUID grant) {
+        ledger.lock(owner);
+        String state="CLOCK";
+        if(grant!=null) {
+            var rows=db.queryForList("""
+                select coalesce(f.outcome,case when g.expires<=? then 'EXPIRED' else 'OPEN' end) state
+                from peer_grants g left join peer_final f on f.grant_id=g.id
+                where g.id=? and g.owner=? and g.device=?
+                """,now(),grant,owner,device);
+            state=rows.isEmpty()?"UNKNOWN":(String)rows.getFirst().get("state");
+        }
+        boolean revoked=Boolean.TRUE.equals(db.queryForObject("""
+            select exists(select from peer_devices where id=? and owner=? and revoked)
+            """,Boolean.class,device,owner));
+        if(revoked && !Set.of("CLOSED","SETTLED").contains(state)) state="REVOKED";
+        long t=now();
+        return Map.of("time",t,"status",state,"proof",issuer.sign(
+            dev.offlinecbdc.protocol.PeerProof.checkpoint(device,nonce,t,grant,state)));
+    }
+
+    // Explicit decision after the server has permanently stopped accepting this grant.
+    UUID close(UUID owner,UUID grant) {
+        ledger.lock(owner);
+        var rows=db.queryForList("select * from peer_grants where id=? and owner=? for update",grant,owner);
+        check(!rows.isEmpty(),"UNKNOWN_GRANT");
+        var decision=db.queryForList("select * from peer_final where grant_id=?",grant);
+        if(!decision.isEmpty()) {
+            check("CLOSED".equals(decision.getFirst().get("outcome")),"ALREADY_SETTLED");
+            return (UUID)decision.getFirst().get("journal");
+        }
+        check((long)rows.getFirst().get("expires")+3600<=now(),"REVIEW_WINDOW");
+        check(!watch.frozen(owner),"RISK_HOLD");
+        check(!db.queryForObject("""
+            select exists(select from peer_events e left join peer_reviews r on r.event=e.id
+            where e.owner=? and e.kind='DISPUTE' and e.reference=? and r.event is null)
+            """,Boolean.class,owner,grant),"OPEN_DISPUTE");
+        UUID journal=ledger.post(owner,"PEER_CLOSE",grant,"RESERVED","AVAILABLE",(long)rows.getFirst().get("paise"));
+        watch.record(owner,"CLOSED",grant,false,null);
+        return journal;
+    }
+
+    void dispute(UUID owner,UUID ref) {
+        ledger.lock(owner);
+        check(db.queryForObject("""
+            select exists(select from peer_grants where owner=? and id=?
+            union all select from peer_postings where purchase=? and (payer=? or receiver=?))
+            """,Boolean.class,owner,ref,ref,owner,owner),"NOT_PARTICIPANT");
+        if(!db.queryForObject("select exists(select from peer_events where kind='DISPUTE' and owner=? and reference=?)",
+            Boolean.class,owner,ref)) watch.record(owner,"DISPUTE",ref,true,null);
+    }
+
+    void acknowledge(UUID owner,long event) {
+        ledger.lock(owner);
+        check(db.queryForObject("select exists(select from peer_events where owner=? and id=? and review)",
+            Boolean.class,owner,event),"UNKNOWN_REVIEW");
+        db.update("insert into peer_reviews(event,decision) values(?,'ACKNOWLEDGED') on conflict do nothing",event);
+    }
+    Map<String,Object> operations(UUID owner) {
+        ledger.lock(owner);
+        return Map.of("policy",policy(owner),"strict",trust.strict(),
+            "devices",db.queryForList("select id,assurance,revoked,expires from peer_devices where owner=? order by expires desc",owner),
+            "holds",db.queryForList("""
+                select id,device,paise,expires,expires<=? expired,expires+3600<=? closable
+                from peer_open where owner=? order by expires
+                """,now(),now(),owner),
+            "timeline",db.queryForList("""
+                select e.id,e.kind,e.reference,e.happened,e.duration_ms,e.review and r.event is null pending
+                from peer_events e left join peer_reviews r on r.event=e.id where owner=?
+                order by pending desc,e.id desc limit 80
+                """,owner),
+            "integrity",db.queryForMap("""
+                with ids as (select journal from ledger_entries where owner=?)
+                select count(*) journals,count(*) filter(where legs<>2 or net<>0 or smallest>=0) invalid
+                from (select journal,count(*) legs,sum(delta) net,min(delta) smallest from ledger_entries
+                      where journal in (select journal from ids) group by journal) t
+                """,owner),
+            "settlements",db.queryForList("""
+                select purchase,id,paise,posted_at,(receiver=?) incoming from peer_postings where payer=? or receiver=?
+                order by posted_at desc limit 30
+                """,owner,owner,owner));
+    }
+}

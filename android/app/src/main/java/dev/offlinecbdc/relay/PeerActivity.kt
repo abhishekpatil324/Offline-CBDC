@@ -110,7 +110,7 @@ class PeerActivity:ComponentActivity() {
         val scroll=rememberScrollState()
         val enabled=!vm.busy && !prompting && radioStatus.isEmpty()
         LaunchedEffect(w?.version,vm.review,vm.notice) { scroll.scrollTo(0) }
-        if(vm.connected && !w?.payment.isNullOrEmpty() && radioStatus.isEmpty() && !prompting) {
+        if(vm.connected && !w?.work.isNullOrEmpty() && radioStatus.isEmpty() && !prompting) {
             LaunchedEffect(w?.version) {
                 lifecycle.repeatOnLifecycle(Lifecycle.State.RESUMED) {
                     while(isActive) {
@@ -157,7 +157,13 @@ class PeerActivity:ComponentActivity() {
                         }
                     }
                     if(w.ack.isEmpty()) Input(if(w.receiver)"payment" else "receipt",enabled)
+                    if(w.receiver && w.payment.isEmpty()) {
+                        val expires=w.request.split('.')[3].toLong()+Proof.WINDOW
+                        Text("Request expires "+java.time.Instant.ofEpochSecond(expires))
+                        TextButton(vm::archive,enabled=enabled){Text("Archive after expiry")}
+                    }
                     if(w.payment.isNotEmpty()) {
+                        OutlinedButton(vm::park,enabled=enabled){Text("Save pending and continue")}
                         Text("Pending until server confirmation. Keep this screen open and signed in for automatic sync over USB.")
                         if(vm.connected) Button(vm::sync,enabled=enabled){
                             Text(if(w.ack.isEmpty())"Check server for receipt" else "Sync this purchase")
@@ -165,16 +171,36 @@ class PeerActivity:ComponentActivity() {
                     }
                 } else {
                     if(w.last.isNotEmpty())Text(w.last)
-                    if(w.grant.isNotEmpty()){
-                        Text("One authorized payment up to ₹500")
-                        Text("Expires "+java.time.Instant.ofEpochSecond(w.grant.split('.')[5].toLong()))
-                        Input("request",enabled)
-                    }else if(vm.connected){
-                        if(w.hold.isEmpty()) Button({authorize("Reserve ₹500 for one payment"){vm.hold(it)}},enabled=enabled){
-                            Text("Reserve ₹500 offline")
-                        }else Button({vm.hold(null)},enabled=enabled){Text("Retry original reservation")}
+                    if(w.revoked) {
+                        Text("Revoked. Sync pending evidence before enrolling a replacement.")
+                        if(vm.connected && w.work.isEmpty()) Button(vm::replaceRevoked,enabled=enabled){
+                            Text("Prepare replacement key")
+                        }
                     }
-                    if(w.hold.isEmpty() || w.grant.isNotEmpty()) {
+                    for(item in w.queued) {
+                        OutlinedButton({vm.resume(item.id)},enabled=enabled) {
+                            Text((if(item.receiver)"Incoming " else "Outgoing ")+rupees(item.paise)+" · Resume "+item.id.take(8))
+                        }
+                    }
+                    if(w.queued.size>=8)Text("Pending limit reached. Sync a payment to continue.")
+                    if(w.grant.isNotEmpty() && w.availableSlot){
+                        w.grants.forEach { token ->
+                            val g=token.split('.')
+                            val age=java.time.Instant.now().epochSecond-g[4].toLong()
+                            val cap=if(age>=72000)10000L else if(age>=43200)25000L else Proof.CAP
+                            Text("Up to "+rupees(minOf(g[3].toLong(),cap))+" · expires "+java.time.Instant.ofEpochSecond(g[5].toLong()))
+                        }
+                        Input("request",enabled)
+                    }
+                    if(vm.connected && !w.revoked) {
+                        if(w.hold.isNotEmpty()) Button({vm.hold(null)},enabled=enabled){Text("Retry original reservation")}
+                        else if(vm.limit>0 && w.availableSlot) {
+                            val label="Reserve "+rupees(vm.limit)+" offline"
+                            Button({authorize(label){vm.hold(it)}},enabled=enabled){Text(label)}
+                        } else Text("Reservations paused · "+vm.policy.replace('_',' ').lowercase())
+                        TextButton({authorize("Renew this device certificate",vm::renew)},enabled=enabled){Text("Renew certificate")}
+                    }
+                    if(w.availableSlot) {
                         var amount by remember {mutableStateOf("150")}
                         val paise=runCatching {
                             if(amount.matches(Regex("[0-9]{1,3}(\\.[0-9]{1,2})?"))) amount.toBigDecimal().movePointRight(2).longValueExact() else 0L
@@ -190,6 +216,11 @@ class PeerActivity:ComponentActivity() {
                 Text("Compare the full issuer fingerprint with the computer before enrolling.")
                 Text(vm.fingerprint,style=MaterialTheme.typography.titleMedium)
                 Button({authorize("Enroll this phone",vm::enroll)},enabled=enabled){Text("Fingerprints match · Enroll")}
+            }
+            if(w.history.isNotEmpty()) {
+                var show by remember {mutableStateOf(false)}
+                TextButton({show=!show}){Text(if(show)"Hide history" else "Payment history")}
+                if(show)w.history.forEach{ Text(it,style=MaterialTheme.typography.bodySmall) }
             }
             HorizontalDivider()
             if(!vm.connected){

@@ -29,8 +29,20 @@ class PeerModel(app:Application):AndroidViewModel(app) {
     var review by mutableStateOf("")
         private set
     private val client=PeerClient()
-    private val schedule=SyncSchedule()
-    val retryDelay get()=schedule.delayMs
+    var limit by mutableLongStateOf(0L)
+        private set
+    var policy by mutableStateOf("")
+        private set
+    private var challenge=""
+    private var strict=false
+    private val attempts=mutableMapOf<String,SyncSchedule>()
+    private var cursor=0
+    private fun schedule(id:String)=attempts.getOrPut(id) { SyncSchedule() }
+    val retryDelay get()=state?.work?.mapNotNull{schedule(it.id).delayMs}?.minOrNull()
+    private fun ticks()=android.os.SystemClock.elapsedRealtime()/1000
+    private fun boot()=android.provider.Settings.Global.getInt(getApplication<Application>().contentResolver,
+        android.provider.Settings.Global.BOOT_COUNT,-1)
+    private fun trusted()=state!!.clock.checked(now(),ticks(),boot())
     private var session by client::session
     private var publicRoot=""
     val fingerprint get()=Proof.hash(publicRoot)
@@ -38,7 +50,7 @@ class PeerModel(app:Application):AndroidViewModel(app) {
     init { run { state=withContext(Dispatchers.IO){vault.load()} } }
     override fun onCleared() { session=""; vault.close() }
 
-    fun prepareSignature():Signature=vault.signingOperation()
+    fun prepareSignature():Signature=vault.signingOperation(state!!.keyName)
     fun dismissReview() { candidate="";review="" }
 
     private fun run(quiet:Boolean=false,op:suspend ()->Unit) {
@@ -57,6 +69,7 @@ class PeerModel(app:Application):AndroidViewModel(app) {
                     else -> "Server declined · "+e.code
                 }
             }
+            catch(_:ClockRejected) { notice="Clock check required. Set automatic time and refresh over USB before signing." }
             catch(_:java.io.IOException){ if(!quiet)notice="Connection unavailable. Keep this transfer and check the USB link." }
             catch(_:IllegalArgumentException){ notice="Invalid, expired or mismatched evidence. No new payment confirmed." }
             catch(_:Exception){ notice="Could not confirm this action. Unlock your phone and reopen the lab. Keep app data." }
@@ -65,7 +78,7 @@ class PeerModel(app:Application):AndroidViewModel(app) {
     }
     private suspend fun save(next:PhoneState) {
         state=withContext(Dispatchers.IO){vault.persist(next)}
-        schedule.reset()
+        attempts.keys.retainAll(next.work.map { it.id }.toSet())
     }
     private suspend fun api(path:String,body:JSONObject?=null):JSONObject=withContext(Dispatchers.IO) {
         client.call(path,body)
@@ -80,14 +93,74 @@ class PeerModel(app:Application):AndroidViewModel(app) {
         Proof.key(publicRoot)
         require(w.issuer.isEmpty()||w.issuer==publicRoot)
         if(w.username.isEmpty())save(w.copy(username=alias))
-        schedule.reset()
+        attempts.clear()
         connected=true
-        loadBalance()
+        refreshTrust()
     }
-    private suspend fun loadBalance() {
-        balance=api("peer/state").getLong("available")
+    private suspend fun loadBalance():JSONObject {
+        val result=api("peer/state")
+        balance=result.getLong("available")
+        limit=result.getJSONObject("policy").getLong("limit")
+        policy=result.getJSONObject("policy").getString("reason")
+        return result
     }
-    fun refresh()=run { loadBalance() }
+    private suspend fun refreshTrust() {
+        var w=state!!
+        val summary=loadBalance()
+        if(w.cert.isEmpty()){
+            val registered=summary.getJSONArray("devices").let { rows ->
+                (0 until rows.length()).any { rows.getJSONObject(it).getString("id")==w.device.toString() }
+            }
+            val c=api("peer/devices/"+w.device+"/challenge",JSONObject())
+            challenge=c.getString("nonce")
+            strict=c.getBoolean("strict")
+            val name=if(strict && !registered)"relay.peer."+challenge else w.keyName
+            withContext(Dispatchers.IO) { vault.prepare(name,if(strict)challenge else null) }
+            if(name!=w.keyName) save(w.copy(keyName=name))
+            return
+        }
+        val start=ticks()
+        val stamp=withContext(Dispatchers.IO){client.checkpoint(w)}
+        if(ticks()-start>15 || kotlin.math.abs(stamp.time-now())>60)throw ClockRejected()
+        require(stamp.status=="CLOCK" || stamp.status=="REVOKED")
+        val anchor=ClockAnchor(stamp.time,ticks(),boot())
+        // Persist revocation before fetching optional details.
+        val revoked=w.revoked || stamp.status=="REVOKED"
+        val retained=if(revoked && w.hold.isNotEmpty())(listOf(w.hold)+w.archived).take(50) else w.archived
+        save(w.copy(clock=anchor,revoked=revoked,hold=if(revoked)"" else w.hold,archived=retained))
+        w=state!!
+        val valid=mutableListOf<String>()
+        for(token in w.grants) {
+            val status=withContext(Dispatchers.IO){client.checkpoint(w,token.split('.')[1])}.status
+            if(status=="OPEN") valid.add(token)
+            else if(status=="UNKNOWN")throw IllegalArgumentException()
+        }
+        if(valid!=w.grants)save(w.withGrants(valid))
+    }
+    fun refresh()=run { refreshTrust() }
+    fun park()=run { save(state!!.park()) }
+    fun resume(id:String)=run { save(state!!.resume(id)) }
+    fun archive()=run { save(state!!.archive(trusted())) }
+    fun replaceRevoked()=run {
+        val w=state!!
+        require(connected && w.revoked && w.work.isEmpty() && !w.pending && w.hold.isEmpty())
+        val device=UUID.randomUUID()
+        save(w.copy(device=device,keyName="relay.peer."+device,cert="",revoked=false,clock=ClockAnchor(),grant="",extra=emptyList()))
+        refreshTrust()
+    }
+    fun renew(signer:Signature)=run {
+        val w=state!!
+        require(connected && !w.revoked && w.cert.isNotEmpty())
+        val base="peer/devices/"+w.device
+        val nonce=UUID.fromString(api(base+"/challenge",JSONObject()).getString("nonce"))
+        val proof=Proof.sign(Proof.renewal(w.device,nonce,w.cert),signer)
+        val reply=api(base+"/renew",JSONObject().put("nonce",nonce.toString()).put("proof",proof))
+        val renewed=reply.getString("certificate")
+        val d=Proof.certificate(renewed,w.root,now())
+        require(d.id()==w.device && d.alias()==w.username && Proof.encode(d.key().encoded)==vault.publicKey(w.keyName))
+        save(w.copy(cert=renewed))
+        refreshTrust()
+    }
     fun logout()=run {
         try { api("logout",JSONObject()) }
         finally { session="";connected=false;balance=null }
@@ -95,30 +168,49 @@ class PeerModel(app:Application):AndroidViewModel(app) {
     fun enroll(signer:Signature)=run {
         val w=state!!
         require(connected && w.cert.isEmpty())
-        val proof=Proof.sign(Proof.enrollment(w.device,w.username,vault.publicKey(),publicRoot),signer)
-        val cert=api("peer/devices",JSONObject().put("proof",proof)).getString("certificate")
+        val proof=Proof.sign(Proof.enrollment(w.device,w.username,vault.publicKey(w.keyName),publicRoot),signer)
+        val body=JSONObject().put("proof",proof)
+        if(strict) body.put("nonce",challenge).put("chain",vault.chain(w.keyName))
+        val cert=api("peer/devices",body).getString("certificate")
         val d=Proof.certificate(cert,Proof.key(publicRoot),now())
-        require(d.id()==w.device && d.alias()==w.username && Proof.encode(d.key().encoded)==vault.publicKey())
+        require(d.id()==w.device && d.alias()==w.username && Proof.encode(d.key().encoded)==vault.publicKey(w.keyName))
         save(w.copy(cert=cert,issuer=publicRoot))
+        refreshTrust()
     }
     fun hold(signer:Signature?)=run {
         var w=state!!
-        require(connected && w.cert.isNotEmpty() && w.grant.isEmpty() && !w.pending)
+        require(connected && w.cert.isNotEmpty() && !w.revoked && !w.pending)
         if(w.hold.isEmpty()){
-            val proof=Proof.sign(Proof.reserveBody(UUID.randomUUID(),w.device,Proof.CAP),requireNotNull(signer))
+            trusted()
+            require(w.availableSlot && limit in 1..Proof.CAP)
+            val proof=Proof.sign(Proof.reserveBody(UUID.randomUUID(),w.device,limit),requireNotNull(signer))
             save(w.copy(hold=proof))
             w=state!!
         }
         val id=w.hold.split('.')[1]
         balance=null
-        val token=api("peer/holds",JSONObject().put("id",id).put("paise",Proof.CAP)
-            .put("device",w.device.toString()).put("proof",w.hold)).getString("grant")
-        val authorization=Proof.grant(token,w.root,now())
-        require(authorization.device()==w.device && authorization.id().toString()==id && authorization.limit()==Proof.CAP)
-        save(w.copy(grant=token))
+        val size=w.hold.split('.')[3].toLong()
+        val token=try {
+            api("peer/holds",JSONObject().put("id",id).put("paise",size)
+                .put("device",w.device.toString()).put("proof",w.hold)).getString("grant")
+        } catch(e:Rejected) {
+            if(e.code in setOf("VELOCITY_LIMIT","RISK_HOLD","REDUCED_LIMIT","OUTSTANDING_GRANT","DEVICE_DENIED","INSUFFICIENT_FUNDS") &&
+                withContext(Dispatchers.IO){client.checkpoint(w,id)}.status=="UNKNOWN") save(w.copy(hold=""))
+            throw e
+        }
+        val status=withContext(Dispatchers.IO){client.checkpoint(w,id)}.status
+        if(status in setOf("EXPIRED","CLOSED","SETTLED")) {
+            save(w.copy(hold=""))
+            refreshTrust()
+            return@run
+        }
+        require(status=="OPEN")
+        val authorization=Proof.grant(token,w.root,trusted())
+        require(authorization.device()==w.device && authorization.id().toString()==id && authorization.limit()==size)
+        save(w.withGrants(w.grants+token).copy(hold=""))
         loadBalance()
     }
-    fun request(amount:Long,signer:Signature)=run { save(state!!.receive(amount,now(),signer)) }
+    fun request(amount:Long,signer:Signature)=run { save(state!!.receive(amount,trusted(),signer)) }
     fun read(value:String)=run {
         val w=state!!
         dismissReview()
@@ -127,37 +219,38 @@ class PeerModel(app:Application):AndroidViewModel(app) {
             wire==w.request&&w.payment.isNotEmpty() || wire==w.payment&&w.ack.isNotEmpty() ->
                 notice="Already recorded. Use the original response below."
             !w.pending -> {
-                val invoice=w.reviewRequest(wire,now())
+                val invoice=w.reviewRequest(wire,trusted())
                 review="Pay "+invoice.receiver().alias()+" · "+rupees(invoice.paise())
                 candidate=wire
             }
             w.receiver -> {
-                val p=w.reviewPayment(wire,now())
+                val p=w.reviewPayment(wire,trusted())
                 review="Accept from "+p.sender().alias()+" · "+rupees(p.request().paise())
                 candidate=wire
             }
-            else -> save(w.acknowledge(wire,now()))
+            else -> save(w.acknowledge(wire,trusted()))
         }
     }
     fun authorize(signer:Signature)=run {
         val w=state!!
-        val signed=if(w.receiver) w.accept(candidate,now(),signer) else w.pay(candidate,now(),signer)
+        val signed=if(w.receiver) w.accept(candidate,trusted(),signer) else w.pay(candidate,trusted(),signer)
         save(signed)
         dismissReview()
     }
-    fun sync()=reconcile(false)
+    fun sync()=reconcile(false,state!!.active)
     fun retryIfIdle() {
-        if(connected && !busy && review.isEmpty() && retryDelay!=null && !state?.payment.isNullOrEmpty())
-            reconcile(true)
+        if(!connected || busy || review.isNotEmpty())return
+        val ready=state?.work?.filter{schedule(it.id).due(ticks())}.orEmpty()
+        if(ready.isNotEmpty())reconcile(true,ready[(cursor++ % ready.size)])
     }
-    private fun reconcile(automatic:Boolean)=run(quiet=automatic) {
+    private fun reconcile(automatic:Boolean,item:Exchange)=run(quiet=automatic) {
         val w=state!!
-        require(w.payment.isNotEmpty() && connected)
+        require(item in w.work && connected)
         try {
-            val next=withContext(Dispatchers.IO) { client.reconcile(w) }
+            val next=withContext(Dispatchers.IO) { client.reconcileStored(w,item) }
             save(next)
         } catch(e:Exception) {
-            schedule.failed(e)
+            schedule(item.id).failed(e,ticks())
             throw e
         }
         notice=""

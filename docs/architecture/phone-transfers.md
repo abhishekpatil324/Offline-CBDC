@@ -60,7 +60,7 @@ The helper installs the debug APK with app data retained and reverses the USB po
 ## Run a ₹150.75 transfer
 
 1. On both phones choose **Two-phone transfer · Offline lab**. Create different disposable accounts using 3–40 lowercase letters, digits or underscores and 12–64 printable ASCII password characters. Compare the entire displayed issuer fingerprint on each phone with the server startup line. Stop if it differs. Enroll with screen lock or strong biometric confirmation.
-2. On the sender choose **Reserve ₹500 offline**. Authorize the hold while connected. If interrupted, retry the saved reservation. The test authorization is single-use and expires within 24 hours. The sender's available amount falls from ₹5,000 to ₹4,500.
+2. On a fresh account choose **Reserve ₹500.00 offline**. Authorize the hold while connected. If interrupted, retry the saved reservation. Each authorization is single-use and expires within 24 hours. The sender's available amount falls from ₹5,000 to ₹4,500. For the first trial reserve only once. Later trials can use [several allowances](#multiple-payments-and-recovery).
 3. Unplug both devices. Disable mobile data and Wi-Fi. For the Bluetooth trial leave Bluetooth on. The phone lab does not use the browser connection toggle.
 4. On the receiver enter 150.75 and create a signed request. On the sender scan that request. Check the signed receiver alias and amount, then confirm with the device credential. The request window is ten minutes.
 5. Read the signed payment on the receiver. Confirm the payer and amount. The receiver stores an authenticated receipt before presenting it. This remains a pending claim.
@@ -73,6 +73,26 @@ Record device models, Android versions, transport direction, interruption point,
 
 Automatic checks start after eight seconds with the lab in the foreground and an active session. Network failures and a missing receipt double the wait up to two minutes. Invalid evidence and conflicting claims stop retries. Starting a fresh session resumes checks with the same encrypted evidence. The app does not store a login token on disk or run unattended background reconciliation.
 
+## Multiple payments and recovery
+
+While connected, reserve up to three separate allowances. On a fresh account these are ₹500, ₹250 and ₹100. A payment consumes the smallest sufficient allowance. The app never splits a purchase between grants. Remaining change stays reserved until settlement. The maximum for each allowance drops to ₹250 after 12 hours and ₹100 after 20 hours. It never increases. These experimental thresholds are subject to the signed grant amount, balance and expiry. Six reservations in ten minutes pause issuance. A reported conflict or an expired open hold also pauses new reservations.
+
+1. Unplug both phones. Complete the exchange through receipt acceptance. Use **Save pending and continue** on each. Repeat with different amounts. The receiver can queue up to ₹1,000 in total incoming claims. The combined queue holds eight signed exchanges per phone.
+2. Select **Resume** on a queued entry to recover its original QR, payment or receipt. No new purchase ID is issued. Sync in a different order and compare each account's balance with Operations. A missing receipt permits a lookup only. Retry schedules are separate for each exchange.
+3. If a request went unanswered for more than ten minutes, **Archive after expiry** preserves its ID and frees the screen. This is unavailable after signing or accepting a payment. The phone retains up to 50 recent history entries and 50 archived records.
+4. In **Operations → Offline activity**, review open holds and security events. Flag a transfer or hold to open a case. Acknowledging a case records a review without posting money. Acknowledging a risk alert may resume issuance. This local owner interface does not provide independent adjudication.
+5. After server expiry plus an hour for review, an eligible owner may explicitly close an unused grant. Check for a missing receipt and review the original evidence on both devices first. Open disputes block closure. A permanent decision and a new journal return the reserve together. The same grant can never both settle and close. The sender verifies a signed status before retiring an unresolved payment. The receiver must retain a rejected claim for review.
+
+Use **Refresh balance** over USB after a reboot, a clock discrepancy or 24 hours. The server signs a fresh random challenge bound to the device, the time and any queried grant. New signatures require agreement with elapsed time and the boot counter. An older database revision than the separate local checkpoint stops the wallet. Restoring both copies together remains a risk. Never clear storage to recover from this condition.
+
+## Device trust
+
+The default local lab accepts software keys and labels them **Unattested**. The optional stricter profile requires both `RELAY_ATTESTATION_ROOTS` (a locally trusted X.509 root bundle) and `RELAY_ATTESTATION_STATUS` (a local copy of the Android JSON revocation list, updated within 24 hours). Provision both from trusted sources in the backend environment only. Use a separate database for the strict profile. No network download is performed. File age alone cannot authenticate a status list.
+
+During strict enrollment Android requests a certificate chain for the server's five-minute challenge. The backend validates the path against configured roots, checks serial numbers, public key, challenge, hardware security levels and locked verified boot. It accepts only a direct attested leaf. Other chain layouts fail closed. The synthetic certificate test does not establish trust in a real device. The lab does not certify the installed APK identity or continuously recheck hardware state. See [Android attestation](https://developer.android.com/privacy-and-security/security-key-attestation) and the [key description format](https://source.android.com/docs/security/features/keystore/attestation).
+
+**Renew certificate** requires the active device key and a one-time server nonce. **Prepare replacement key** is for a revoked device after resolving its outstanding evidence. Enroll a new test phone with the same disposable account if the old phone is lost. Revoke the lost device in Operations first. Keep the issuer private key safe. Issuer rollover requires a separate trust migration.
+
 ## State, accounting and API
 
 |Stage|Durable evidence|Authority|
@@ -84,7 +104,7 @@ Automatic checks start after eight seconds with the lab in the foreground and an
 |Accept|A1 receipt|Receiver signature over payment digest and time|
 |Settle|S1 confirmation and immutable posting|Issuer signature over both proof references and the journal|
 
-Bearer authentication scopes all routes below. POST bodies have a 4 KiB bound and require Content-Length. Do not place bearer tokens in URLs.
+Bearer authentication scopes all routes below. POST bodies require Content-Length and have a 4 KiB bound except enrollment, which allows 32 KiB for the certificate chain. Do not place bearer tokens in URLs.
 
 |Method and path under /api|Use|
 |---|---|
@@ -95,6 +115,13 @@ Bearer authentication scopes all routes below. POST bodies have a 4 KiB bound an
 |GET peer/purchases/{purchase}|Recover a signed settlement as a participant|
 |GET peer/state|Read the current owner's balances, devices and last 50 peer postings|
 |POST peer/devices/{id}/revoke|Revoke an owned device and invalidate all owner sessions|
+|POST peer/devices/{id}/challenge|Obtain a one-time enrollment or renewal challenge|
+|POST peer/devices/{id}/renew|Renew a device certificate using its current key|
+|POST peer/devices/{id}/checkpoint|Verify signed time, revocation and optional grant status|
+|GET peer/operations|Read owner-scoped integrity checks, events, limits, holds and transfers|
+|POST peer/disputes/{id}|Flag an owned hold or a confirmed purchase for review|
+|POST peer/reviews/{event}/ack|Record an acknowledgment without moving funds|
+|POST peer/holds/{id}/close|Close an expired grant after review and return its existing closure journal on retry|
 |POST logout|Invalidate only the caller's session|
 
 PostgreSQL locks both account owners in UUID order, then locks the grant and rechecks revocation, expiry and reserved value. Unique constraints on purchase, grant and payment reject competing spends. Both sides of a peer journal are projections of one immutable row. Unused reserve is released within the same transaction. Controllers never post funds. The service signs a settlement response after commit. Duplicate evidence retrieves the original journal.
@@ -102,7 +129,7 @@ PostgreSQL locks both account owners in UUID order, then locks the grant and rec
 ## Security boundaries
 
 - The shared verifier uses SHA-256 and P-256 ECDSA through standard JCA APIs. The issuer signs both device certificates and spending grants. The phone requires a separate Android Keystore signature operation for each confirmation, gated by the system credential or a strong biometric. Hardware backing is device-dependent and has not been remotely attested. See [Android Keystore](https://developer.android.com/privacy-and-security/keystore) and [biometric authentication](https://developer.android.com/identity/sign-in/biometric-auth).
-- Each phone has one active exchange. Room stores an AES-256-GCM encrypted snapshot with its revision authenticated. The version check rejects competing writes. The outgoing proof is displayed only after the database write succeeds. A history of completed IDs rejects local replay. A failed or partial read cannot authorize another payment.
+- Each phone has one visible exchange and a durable queue. Room stores an AES-256-GCM encrypted snapshot with its revision authenticated. The version check rejects competing writes. The outgoing proof is displayed only after the database write succeeds. A history of completed IDs rejects local replay. A failed or partial read cannot authorize another payment.
 - The same bounded payload travels by QR or [secure LE L2CAP](https://developer.android.com/reference/android/bluetooth/BluetoothDevice#createL2capChannel(int)). Sharing is user-initiated, foreground-only and times out after one minute. QR payloads are signed and visible to bystanders. Use disposable aliases. BLE link encryption does not make a compromised endpoint trustworthy.
 - **Residual risk** A malicious or restored phone can present different claims against a copied authorization before either receiver reconnects. Only one settles. A receiver cannot safely treat offline acceptance as final credit. A valid signature proves control of a key, not the absence of a competing payment. Device clocks, enrollment identity, revocation freshness, backup rollback and key compromise require further work.
-- Unresolved, expired, revoked or conflicting evidence stays on hold. There is no automatic expiry refund or manual adjudication tool yet. A phone with an unresolved transfer may be unable to initiate another one. Do not clear storage, replace the purchase ID or regenerate the issuer key to recover from a timeout. This lab cannot be used for live funds.
+- Unresolved claims remain provisional. No local timeout releases money. Do not clear storage, replace the purchase ID or regenerate the issuer key to recover from a timeout. This lab cannot be used for live funds.

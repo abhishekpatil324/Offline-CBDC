@@ -15,7 +15,10 @@ class Vault(context: Context) {
     private val store=Room.databaseBuilder(context,PhoneStore::class.java,"peer-room").build()
     private val keys=KeyStore.getInstance("AndroidKeyStore").apply { load(null) }
     private val storage="relay.peer.storage.v1"
-    private val signer="relay.peer.signing.v1"
+    private val guard=context.getSharedPreferences("peer-revision",Context.MODE_PRIVATE)
+    private fun advance(version:Long) {
+        check(guard.edit().putLong("floor",version).commit()) { "Could not checkpoint wallet" }
+    }
 
     private fun initialize() {
         if (!keys.containsAlias(storage)) {
@@ -26,36 +29,49 @@ class Vault(context: Context) {
                 generateKey()
             }
         }
+    }
+
+    fun prepare(signer:String,challenge:String?) {
         if (!keys.containsAlias(signer)) {
             KeyPairGenerator.getInstance("EC","AndroidKeyStore").apply {
                 initialize(KeyGenParameterSpec.Builder(signer,KeyProperties.PURPOSE_SIGN)
                     .setAlgorithmParameterSpec(ECGenParameterSpec("secp256r1")).setDigests(KeyProperties.DIGEST_SHA256)
+                    .apply { if(challenge!=null) setAttestationChallenge(challenge.toByteArray(Charsets.US_ASCII)) }
                     .setUserAuthenticationRequired(true).setUserAuthenticationParameters(0,
                         KeyProperties.AUTH_BIOMETRIC_STRONG or KeyProperties.AUTH_DEVICE_CREDENTIAL).build())
                 generateKeyPair()
             }
         }
     }
-    fun signingOperation():Signature = Signature.getInstance(PeerProof.ALGORITHM).apply {
+    fun chain(signer:String)=org.json.JSONArray().apply {
+        keys.getCertificateChain(signer).forEach { put(java.util.Base64.getEncoder().encodeToString(it.encoded)) }
+    }
+    fun signingOperation(signer:String):Signature = Signature.getInstance(PeerProof.ALGORITHM).apply {
         initSign(keys.getKey(signer,null) as PrivateKey)
     }
-    fun publicKey():String=PeerProof.encode(keys.getCertificate(signer).publicKey.encoded)
+    fun publicKey(signer:String):String=PeerProof.encode(keys.getCertificate(signer).publicKey.encoded)
     private fun encrypt(state:PhoneState)=SnapshotCipher.encrypt(keys.getKey(storage,null),state)
     fun load():PhoneState {
         val row=store.records().read()
         if (row==null) {
+            check(!guard.contains("floor"))
             initialize()
             val first=PhoneState()
             store.records().initialize(PhoneStore.Snapshot(1,first.version,encrypt(first)))
+            advance(first.version)
             return first
         }
         // Never silently replace an unreadable balance or key.
-        check(keys.containsAlias(signer))
-        return SnapshotCipher.decrypt(keys.getKey(storage,null),row.version,row.ciphertext)
+        SnapshotGuard.verify(row.version,guard.getLong("floor",-1))
+        val restored=SnapshotCipher.decrypt(keys.getKey(storage,null),row.version,row.ciphertext)
+        check(restored.cert.isEmpty() || keys.containsAlias(restored.keyName))
+        advance(row.version)
+        return restored
     }
     fun persist(next:PhoneState):PhoneState {
         val updated=next.copy(version=next.version+1)
         check(store.records().replace(next.version,encrypt(updated))==1) { "Wallet changed. Reopen it." }
+        advance(updated.version)
         return updated
     }
     fun close()=store.close()
