@@ -13,7 +13,7 @@ data class Wallet(
     val purchase: String = "",
     val amount: Long = 0,
     val channel: Channel = Channel.ONLINE,
-    val recipient: String = "Hill Café"
+    val recipient: String = ""
 ) {
     init {
         require(available >= 0 && reserved >= 0 && collected >= 0)

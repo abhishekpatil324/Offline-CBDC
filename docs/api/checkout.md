@@ -29,7 +29,7 @@ To return to simulation, stop the test API and restart with RELAY_MODE set to SI
 
 ## Android checkout
 
-The separate RELAY Test app uses the [Razorpay Android SDK](https://razorpay.com/docs/payments/payment-gateway/android-integration/standard/integration-steps/). Its dependencies are opt-in. The offline app keeps its original package and has no internet permission. Use Java 21, Android SDK 35 and a single trusted USB test device with debugging enabled. Run from android.
+The separate RELAY Test app uses the [Razorpay Android SDK](https://razorpay.com/docs/payments/payment-gateway/android-integration/standard/integration-steps/). Its dependencies are opt-in. The offline app has a separate package and uses its own USB loopback client for the simulation issuer. Use Java 21, Android SDK 35 and a single trusted USB test device with debugging enabled. Run from android.
 
 ```powershell
 .\gradlew.bat -Pcheckout :checkout:testDebugUnitTest :checkout:assembleDebug

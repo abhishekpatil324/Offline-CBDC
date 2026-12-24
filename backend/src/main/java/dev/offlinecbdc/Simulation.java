@@ -25,7 +25,7 @@ class Simulation {
         return db.queryForList(sql,args).stream().findFirst().orElse(Map.of());
     }
 
-    private void lock(UUID owner) {
+    void lock(UUID owner) {
         db.queryForObject("select id from users where id=? for update",UUID.class,owner);
     }
 
@@ -40,12 +40,12 @@ class Simulation {
         return device;
     }
 
-    private long balance(UUID owner,String bucket) {
+    long balance(UUID owner,String bucket) {
         return db.queryForObject("select coalesce(sum(delta),0) from ledger_entries where owner=? and bucket=?",
             Long.class,owner,bucket);
     }
 
-    private UUID post(UUID owner,String purpose,UUID reference,String from,String to,long paise) {
+    UUID post(UUID owner,String purpose,UUID reference,String from,String to,long paise) {
         if (!from.equals("ISSUER")) require(balance(owner,from)>=paise,"INSUFFICIENT_FUNDS");
         UUID journal=randomUUID();
         db.update("insert into ledger_journals(id,owner,purpose,reference,source,destination,paise) values(?,?,?,?,?,?,?)",
@@ -151,6 +151,7 @@ class Simulation {
         return Map.of("mode","SIMULATION",
             "available",balance(owner,"AVAILABLE"),"reserved",balance(owner,"RESERVED"),
             "merchant",balance(owner,"MERCHANT"),
+            "peerDevices",db.queryForList("select id,revoked,expires from peer_devices where owner=? order by expires desc",owner),
             "terminal",one("select * from merchant_terminals where owner=?",owner),
             "grants",db.queryForList("""
                 select a.* from offline_authorizations a join devices d on d.id=a.device
@@ -165,6 +166,13 @@ class Simulation {
                 select e.* from audit_events e join payment_intents p on p.id=e.intent
                 where p.owner=? order by e.occurred_at,e.version
                 """,owner),
-            "journals",db.queryForList("select * from ledger_journals where owner=? order by posted_at desc",owner));
+            "journals",db.queryForList("""
+                select * from ledger_journals where owner=?
+                union all
+                select id,?,case when payer=? then 'PEER_SEND' else 'PEER_RECEIVE' end,purchase,
+                    case when payer=? then 'RESERVED' else 'PEER' end,
+                    case when payer=? then 'PEER' else 'AVAILABLE' end,paise,posted_at
+                from peer_postings where payer=? or receiver=? order by posted_at desc
+                """,owner,owner,owner,owner,owner,owner,owner));
     }
 }

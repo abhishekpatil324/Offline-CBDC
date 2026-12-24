@@ -15,5 +15,5 @@ if (!(Test-Path "$data/PG_VERSION")) {
     initdb -D $data -U relay -A scram-sha-256 "--pwfile=$base/db-password" -E UTF8 --locale=C
     if ($LASTEXITCODE -ne 0) { throw 'initdb failed' }
 }
-pg_ctl -D $data -w -l "$base/postgres.log" -o "-p 55432 -h 127.0.0.1" start
+pg_ctl -D $data -w -l "$base/postgres.log" -o "-p $localPgPort -h 127.0.0.1" start
 if ($LASTEXITCODE -ne 0) { throw 'Check .tools/postgres.log' }

@@ -1,0 +1,44 @@
+param(
+    [ValidateSet('status','connect','disconnect')][string]$Action = 'status',
+    [string[]]$Serial = @(),
+    [switch]$Install
+)
+$ErrorActionPreference = 'Stop'
+$localAdb = Join-Path $PSScriptRoot '../.tools/android/platform-tools/adb.exe'
+$adb = if (Test-Path -LiteralPath $localAdb) { $localAdb } else { (Get-Command adb).Source }
+$apk = Join-Path $PSScriptRoot '../android/app/build/outputs/apk/debug/app-debug.apk'
+$online = @(& $adb devices | ForEach-Object { if ($_ -match '^(\S+)\s+device\s*$') { $Matches[1] } })
+if ($LASTEXITCODE -ne 0) { throw 'Unable to query Android Debug Bridge.' }
+if ($Action -eq 'status') {
+    Write-Output "Authorized devices connected · $($online.Count)"
+    foreach ($deviceId in $online) {
+        $sdk = & $adb -s $deviceId shell getprop ro.build.version.sdk
+        Write-Output "$deviceId · Android API $sdk"
+    }
+    return
+}
+if ($Serial.Count -lt 1 -or $Serial.Count -gt 2 -or ($Serial | Select-Object -Unique | Measure-Object).Count -ne $Serial.Count) {
+    throw 'Select one or two different test phones by serial number.'
+}
+if ($Install -and ($Action -ne 'connect' -or !(Test-Path -LiteralPath $apk))) {
+    throw 'Install requires connect and the local Android debug APK.'
+}
+foreach ($deviceId in $Serial) {
+    if ($online -cnotcontains $deviceId) { throw 'Selected test phone is offline or unauthorized.' }
+    if ($Action -eq 'connect') {
+        $level = & $adb -s $deviceId shell getprop ro.build.version.sdk
+        if ([int]$level -lt 30) { throw 'Signed exchange requires Android 11 or newer.' }
+    }
+}
+foreach ($deviceId in $Serial) {
+    if ($Action -eq 'disconnect') {
+        & $adb -s $deviceId reverse --remove tcp:8080
+    } else {
+        if ($Install) {
+            & $adb -s $deviceId install -r $apk
+            if ($LASTEXITCODE -ne 0) { throw 'APK installation failed. Existing app data must be retained.' }
+        }
+        & $adb -s $deviceId reverse tcp:8080 tcp:8080
+    }
+    if ($LASTEXITCODE -ne 0) { throw 'Could not update the selected USB reverse mapping.' }
+}

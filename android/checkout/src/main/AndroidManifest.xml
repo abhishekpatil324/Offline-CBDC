@@ -1,6 +1,7 @@
 <manifest xmlns:android="http://schemas.android.com/apk/res/android">
     <uses-permission android:name="android.permission.INTERNET"/>
-    <application android:label="RELAY Test" android:allowBackup="false"
+    <application android:label="RELAY Test" android:allowBackup="false" android:icon="@drawable/relay_mark"
+            android:fullBackupContent="false" android:dataExtractionRules="@xml/local_only"
             android:networkSecurityConfig="@xml/network_security_config"
             android:theme="@android:style/Theme.Material.Light.NoActionBar">
         <activity android:name=".CheckoutActivity" android:exported="true">

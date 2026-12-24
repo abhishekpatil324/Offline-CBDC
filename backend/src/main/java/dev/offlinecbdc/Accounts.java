@@ -25,6 +25,10 @@ class AccountApi {
     @PostMapping("/login") Map<String,String> login(@Valid @RequestBody Api.Credentials c) {
         return accounts.login(c);
     }
+    @PostMapping("/logout") Map<String,Boolean> logout(@RequestHeader("Authorization") String bearer) {
+        accounts.logout(bearer);
+        return Map.of("signedOut",true);
+    }
 }
 
 @Service
@@ -58,10 +62,14 @@ class Accounts {
     }
 
     private Map<String,String> session(UUID owner) {
+        db.update("delete from sessions where expires<=now()");
         byte[] bytes=new byte[32];
         random.nextBytes(bytes);
         String token=HexFormat.of().formatHex(bytes);
         db.update("insert into sessions values(?,?,now()+interval '30 minutes')",Security.digest(token),owner);
         return Map.of("token",token);
+    }
+    void logout(String bearer) {
+        db.update("delete from sessions where token_hash=?",Security.digest(bearer.substring(7)));
     }
 }

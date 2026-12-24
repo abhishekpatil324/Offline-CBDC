@@ -9,6 +9,7 @@ import {CheckoutDesk} from './CheckoutDesk'
 
 type Payment={id:string,purchase:string,paise:number,state:string,channel:string,receipt:string|null,settlement:string|null,created_at:string}
 type Snapshot={
+  peerDevices:{id:string,revoked:boolean,expires:number}[],
   available:number,reserved:number,merchant:number,terminal:{remaining:number},
   grants:{id:string,remaining:number,expires:string}[],payments:Payment[],
   events:{intent:string,event:string,version:number,channel:string,occurred_at:string}[],
@@ -30,6 +31,7 @@ function Console({token,user,logout}:{token:string,user:string,logout:()=>void})
   const {data,error,refetch}=useQuery<Snapshot>({queryKey:['snapshot',user],queryFn:()=>api('state',token),retry:false})
   const [busy,setBusy]=useState(false),[issue,setIssue]=useState('')
   const [selected,select]=useState(''),[filter,search]=useState('')
+  const [revoking,review]=useState('')
   const [amount,price]=useState('150'),[channel,via]=useState('BLE')
   const active=data?.payments.find(p=>p.id===selected)??data?.payments[0]
   const pendingKey='relay.pending.'+user
@@ -101,6 +103,23 @@ function Console({token,user,logout}:{token:string,user:string,logout:()=>void})
         {active.state==='SETTLED'&&<button onClick={()=>command('REFUND')}>Simulate refund</button>}
         </fieldset>
       </>:<p>Select a purchase to inspect the evidence.</p>}</section></div>
+      {!!data.peerDevices?.length&&<section>
+        <h2>Offline devices</h2>
+        <p>Match the ID shown on the phone. Revocation blocks new settlements from that device and ends all your sessions.</p>
+        {data.peerDevices.map(d=><div className="transaction" key={d.id}>
+          <code>{d.id}</code><small>{d.revoked?'Revoked':'Certificate expires '+new Date(d.expires*1000).toLocaleDateString()}</small>
+          {!d.revoked&&(revoking===d.id?<><button className="primary" disabled={busy} onClick={async()=>{
+            setBusy(true)
+            try {await api('peer/devices/'+d.id+'/revoke',token,{});logout()}
+            catch(e){setIssue((e as Error).message)}
+            finally{setBusy(false)}
+          }}>Confirm revocation</button><button onClick={()=>review('')}>Cancel</button></>:
+          <button onClick={()=>review(d.id)}>Revoke device</button>)}
+        </div>)}
+        {data.journals.filter(j=>j.purpose==='PEER_SEND'||j.purpose==='PEER_RECEIVE').map(j=>
+          <div className="transaction" key={j.id}><code>Purchase {j.reference}</code>
+            <small>{j.purpose==='PEER_SEND'?'Sent':'Received'} · {money(j.paise)}</small><code>Journal {j.id}</code></div>)}
+      </section>}
       <h2>Ledger journals</h2>
       <div className="scroll"><table><thead><tr><th>Journal</th><th>Purpose</th><th>From</th><th>To</th><th>Amount</th></tr></thead>
       <tbody>{data.journals.map(j=><tr key={j.id}><td>{j.id.slice(0,8)}</td><td>{j.purpose}</td><td>{j.source}</td><td>{j.destination}</td><td>{money(j.paise)}</td></tr>)}</tbody></table></div>
@@ -119,7 +138,12 @@ function App(){
     try{set((await api(action.value,'',{username:user,password:form.get('password')})).token)}
     catch(e){report((e as Error).message)}finally{block(false)}
   }
-  const logout=()=>{query.clear();set('');name('');report('')}
+  const logout=()=>{
+    void api('logout',token,{}).catch((e:Error)=>{
+      if(e.message!=='SIGN_IN')report('Signed out locally. Could not confirm session removal on the server.')
+    })
+    query.clear();set('');name('');report('')
+  }
   if(mode.isPending)return <p>Checking local service…</p>
   if(!test&&mode.data?.mode!=='SIMULATION')return <form onSubmit={e=>{e.preventDefault();mode.refetch()}}>{brand}
     <p role="alert">Start the RELAY API on this computer, then try again.</p><button>Reconnect</button></form>

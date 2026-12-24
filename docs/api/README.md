@@ -2,6 +2,8 @@
 
 GET /api/mode identifies the active service. SIMULATION provides the routes below. See [merchant test checkout](checkout.md) for RAZORPAY_TEST. Each mode has separate account and session access.
 
+The [two-phone lab](../architecture/phone-transfers.md) adds issuer-backed simulation certificates, single-use reservations and cross-account posting under /api/peer. POST /api/logout invalidates the current bearer session in either mode.
+
 Start with a fresh isolated database. [Swagger UI](http://127.0.0.1:8080/swagger-ui.html) and [OpenAPI](http://127.0.0.1:8080/v3/api-docs) describe the JSON schema. POST /api/register or /api/login with username (3–40 lowercase letters, digits or underscores) and a throwaway password (12–64 printable ASCII). Both return a token. Send Authorization with Bearer followed by that token. Sessions last 30 minutes. Local login and registration share a 30 per minute limit.
 
 |Method and route|Body / result|

@@ -40,6 +40,8 @@ class SimulationTest {
         http.perform(get("/api/checkout").header("Authorization","Bearer "+token)).andExpect(status().isNotFound());
         http.perform(get("/api/state").header("Authorization","Bearer "+token))
             .andExpect(status().isOk()).andExpect(jsonPath("$.reserved").value(50000));
+        http.perform(post("/api/logout").header("Authorization","Bearer "+token)).andExpect(status().isOk());
+        http.perform(get("/api/state").header("Authorization","Bearer "+token)).andExpect(status().isUnauthorized());
     }
     @Test void safetyAndExpiry() {
         var request=new Reservation(grant,device,50000);

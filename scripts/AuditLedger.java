@@ -1,0 +1,57 @@
+import java.sql.*;
+
+// Local research check. Emits aggregate counts only, never individual account or device details.
+public class AuditLedger {
+    static long count(Connection db,String sql) throws SQLException {
+        try (Statement s=db.createStatement(); ResultSet r=s.executeQuery(sql)) {
+            r.next();
+            return r.getLong(1);
+        }
+    }
+
+    public static void main(String[] args) throws Exception {
+        String url=System.getenv("RELAY_DB_URL");
+        if (url==null || !url.matches("jdbc:postgresql://127\\.0\\.0\\.1:[0-9]+/[a-zA-Z0-9_]+"))
+            throw new IllegalArgumentException("Supply a loopback PostgreSQL database");
+        try (Connection db=DriverManager.getConnection(url,System.getenv("RELAY_DB_USER"),System.getenv("RELAY_DB_PASSWORD"))) {
+            db.setTransactionIsolation(Connection.TRANSACTION_REPEATABLE_READ);
+            db.setReadOnly(true);
+            db.setAutoCommit(false);
+            long journals=count(db,"select count(distinct journal) from ledger_entries");
+            long unbalanced=count(db,"""
+                select count(*) from (select journal from ledger_entries group by journal
+                   having count(*)<>2 or sum(delta)<>0 or min(delta)>=0) invalid
+                """);
+            long negative=count(db,"""
+                select count(*) from (select owner,bucket from ledger_entries where bucket<>'ISSUER'
+                    group by owner,bucket having sum(delta)<0) invalid
+                """);
+            long posts=count(db,"select count(*) from peer_postings");
+            long invalidHolds=count(db,"""
+                select count(*) from peer_grants g
+                join ledger_journals h on h.id=g.journal
+                left join peer_postings p on p.grant_id=g.id
+                left join ledger_journals r on r.owner=g.owner and r.reference=g.id and r.purpose='PEER_CHANGE'
+                where h.source<>'AVAILABLE' or h.destination<>'RESERVED'
+                   or coalesce(r.paise,0)<>case when p.id is null then 0 else g.paise-p.paise end
+                   or (r.id is not null and (r.source<>'RESERVED' or r.destination<>'AVAILABLE'))
+                """);
+            long wrongOwner=count(db,"""
+                select count(*) from peer_postings p where
+                not exists(select 1 from ledger_entries e where e.journal=p.id and e.owner=p.payer
+                    and e.bucket='RESERVED' and e.delta=-p.paise)
+                or not exists(select 1 from ledger_entries e where e.journal=p.id and e.owner=p.receiver
+                    and e.bucket='AVAILABLE' and e.delta=p.paise)
+                """);
+            long crossMode=count(db,"""
+                select count(*) from users u join ledger_accounts a on u.id=a.owner where u.mode<>'SIMULATION'
+                """);
+            db.rollback();
+            System.out.printf("Journals %d, peer transfers %d, unbalanced %d, negative balances %d, "+
+                "incorrect hold releases %d, incorrect counterparties %d, cross-mode accounts %d%n",
+                journals,posts,unbalanced,negative,invalidHolds,wrongOwner,crossMode);
+            if(unbalanced+negative+invalidHolds+wrongOwner+crossMode!=0)
+                throw new IllegalStateException("Ledger audit failed");
+        }
+    }
+}

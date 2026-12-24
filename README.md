@@ -54,10 +54,16 @@ Create a disposable simulation account. Reserve ₹150, send via BLE, then choos
 
 Contributions should include a reproducible failure case and tests for balance and retry behavior. Never submit real financial records, keys or local configuration. See [third-party notes](THIRD_PARTY_NOTICES.md).
 
+## Signed two-phone transfers
+
+Open the [setup and acceptance guide](docs/architecture/phone-transfers.md) to enroll two Android phones, reserve a single-use allowance, exchange a signed request, payment and receipt, and sync the original evidence from either account. A signed payment can survive an interrupted connection. Only a server-confirmed journal makes pending simulated funds available to the recipient.
+
+The peer lab requires Android 11+ for secure signing and Android 12+ with compatible hardware for Bluetooth LE. QR exchange is available independently. The phone uses loopback over an authorized USB debugging connection during enrollment and reconciliation. Keep live credentials off this machine. Hardware behavior requires a device run.
+
 ## Android demo
 
 Open `android` in Android Studio with Java 21 and SDK 35. From that directory run `.\gradlew.bat testDebugUnitTest assembleDebug` or `./gradlew testDebugUnitTest assembleDebug`. The local debug APK is in `app/build/outputs/apk/debug/app-debug.apk`. Install on your own Android 8 or newer test phone using Android Studio Run or `adb install -r app/build/outputs/apk/debug/app-debug.apk` with one authorized device. The APK and debug signing key stay local.
 
-Use a preset merchant and whole rupees. Offline methods accept up to ₹500. For recovery, enable **Simulate a lost receipt**, send, close and reopen, recover by the other channel, and reconnect the merchant. Retry sync and compare collections. This single-device demo stores the current synthetic wallet and latest purchase in app preferences. It has no bank, Bluetooth, network, camera or backend integration. Never enter personal or payment information.
+The starting screen offers Scan & Pay, Mobile Number and UPI ID. It checks fictional details locally, including INR amounts to two decimal places. The single-device walkthrough uses preferences and simulated delivery. The separate **Two-phone transfer · Offline lab** action opens the signed flow with encrypted Room storage. Phone numbers and UPI IDs have no bank routing in this prototype. Never enter personal or payment information.
 
 The Android demo retains the illustrated mountain pass. Regenerate its background from the original local SVG files using `node scripts/render-wallet.mjs` at the repository root after installing dependencies and Chrome.

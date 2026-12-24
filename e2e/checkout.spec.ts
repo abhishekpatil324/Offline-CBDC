@@ -28,6 +28,7 @@ test('test checkout recovers the saved purchase, checks capture, matches a repor
     if(path==='mode')return send({mode:'RAZORPAY_TEST'})
     if(path==='login')return send({token:'local'})
     expect(request.headers()['authorization']).toBe('Bearer local')
+    if(path==='logout')return send({signedOut:true})
     if(path==='checkout'&&request.method()==='GET')return send({orders:order?[order]:[],keyId})
     if(path==='checkout'){
       const requestBody=request.postDataJSON()

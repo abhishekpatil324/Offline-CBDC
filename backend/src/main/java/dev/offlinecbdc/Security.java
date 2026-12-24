@@ -46,6 +46,11 @@ class Security {
                 protected void doFilterInternal(HttpServletRequest req,HttpServletResponse res,FilterChain next)
                         throws IOException, ServletException {
                     res.setHeader("X-Request-Id",UUID.randomUUID().toString());
+                    if ("POST".equals(req.getMethod()) && req.getRequestURI().startsWith("/api/peer/") &&
+                        (req.getContentLengthLong()<0 || req.getContentLengthLong()>4096)) {
+                        error(res,413,"BOUNDED_BODY_REQUIRED");
+                        return;
+                    }
                     if (Set.of("/api/register","/api/login").contains(req.getRequestURI()) && overLimit()) {
                         error(res,429,"SLOW_DOWN");
                         return;

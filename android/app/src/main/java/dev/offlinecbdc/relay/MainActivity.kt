@@ -2,6 +2,12 @@ package dev.offlinecbdc.relay
 
 import android.app.Application
 import android.os.Bundle
+import android.os.Build
+import android.content.Intent
+import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.compose.ui.platform.LocalContext
+import com.journeyapps.barcodescanner.ScanContract
+import com.journeyapps.barcodescanner.ScanOptions
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.layout.ContentScale
@@ -56,7 +62,7 @@ class LabRepository(app: Application) {
     fun load() = Wallet(store.getLong("available",500_000), store.getLong("reserved",0),
         store.getLong("collected",0), Phase.valueOf(store.getString("phase","AVAILABLE")!!),
         store.getString("id","")!!, store.getLong("amount",0),
-        Channel.valueOf(store.getString("channel","ONLINE")!!), store.getString("merchant","Hill Café")!!)
+        Channel.valueOf(store.getString("channel","ONLINE")!!), store.getString("merchant","")!!)
     fun save(w: Wallet) = store.edit().putString("id",w.purchase).putString("phase",w.phase.name)
         .putLong("available",w.available).putLong("reserved",w.reserved).putLong("amount",w.amount)
         .putLong("collected",w.collected).putString("channel",w.channel.name).commit()
@@ -131,7 +137,20 @@ fun WalletScreen(vm: LabModel = viewModel()) {
     val w by vm.state.collectAsState()
     var hidden by rememberSaveable { mutableStateOf(false) }
     var input by rememberSaveable { mutableStateOf("150") }
-    var merchant by rememberSaveable { mutableStateOf("Hill Café") }
+    var address by remember { mutableStateOf("") }
+    var method by remember { mutableStateOf("") }
+    val context=LocalContext.current
+    val scan=rememberLauncherForActivityResult(ScanContract()) { result ->
+        result.contents?.let { text ->
+            val payee=upiQr(text)
+            if(payee==null) vm.message="Choose a valid INR payment QR."
+            else {
+                method="Scan & Pay"; address=payee.first
+                payee.second?.let { input=it }
+                vm.message=""
+            }
+        }
+    }
     var channel by rememberSaveable { mutableStateOf(Channel.ONLINE) }
     var interrupt by rememberSaveable { mutableStateOf(false) }
     var receiptClosed by rememberSaveable(w.purchase) { mutableStateOf(false) }
@@ -151,6 +170,9 @@ fun WalletScreen(vm: LabModel = viewModel()) {
                 .padding(horizontal = 10.dp, vertical = 6.dp), color = Color(0xff725220), fontSize = 13.sp)
         }
         WalletCard(w, hidden) { hidden = !hidden }
+        if (Build.VERSION.SDK_INT >= 30) OutlinedButton(
+            { context.startActivity(Intent(context,PeerActivity::class.java)) },Modifier.fillMaxWidth()
+        ) { Text("Two-phone transfer · Offline lab") }
         if (!hidden) Text("Reserved  " + money(w.reserved) + "    ·    Collected  " + money(w.collected),
             color = slate, fontSize = 13.sp)
         Surface(color = Color.White, shape = RoundedCornerShape(18.dp), modifier = Modifier.fillMaxWidth()) {
@@ -159,16 +181,27 @@ fun WalletScreen(vm: LabModel = viewModel()) {
                     Text("Send money", fontSize = 26.sp, fontWeight = FontWeight.Bold, letterSpacing = (-1).sp)
                     Text("Send to", fontWeight = FontWeight.SemiBold)
                     FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                        listOf("Hill Café","Fresh Mart","Metro","Bookshop").forEach { name ->
-                            FilterChip(merchant == name, { merchant = name }, { Text(name) })
+                        listOf("Scan & Pay","Mobile Number","UPI ID").forEach { name ->
+                            FilterChip(method == name, {
+                                address=""; method=name
+                                if(name=="Scan & Pay") scan.launch(ScanOptions().setDesiredBarcodeFormats(ScanOptions.QR_CODE)
+                                    .setBeepEnabled(false).setOrientationLocked(false).setPrompt("Scan a UPI QR · Demo only"))
+                            }, { Text(name) })
                         }
                     }
-                    val paise = (input.toLongOrNull() ?: 0L) * 100
+                    val mobile=method=="Mobile Number"
+                    val merchant=maskedAddress(address,mobile)
+                    if(method.isNotEmpty() && method!="Scan & Pay") OutlinedTextField(address,{address=it.take(97).trim()},
+                        label={Text(method)},modifier=Modifier.fillMaxWidth(),singleLine=true,
+                        keyboardOptions=KeyboardOptions(keyboardType=if(mobile) KeyboardType.Phone else KeyboardType.Email))
+                    if(address.isNotEmpty()) Text(if(merchant==null) "Check the format." else
+                        "Unverified · "+if(hidden)merchant else address,color=slate)
+                    val paise = addressPaise(input)
                     val cap = if (channel == Channel.ONLINE) w.available else minOf(50_000L,w.available)
-                    OutlinedTextField(input, { input = it.filter { c -> c in '0'..'9' }.take(5) },
-                        label = { Text("Whole rupees") }, prefix = { Text("₹ ") },
+                    OutlinedTextField(input, { input = it.take(8) },
+                        label = { Text("Amount in rupees") }, prefix = { Text("₹ ") },
                         singleLine = true, isError = paise > cap, modifier = Modifier.fillMaxWidth(),
-                        keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number))
+                        keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal))
                     if (paise > cap) Text("Maximum " + money(cap),color = red)
                     Text("Payment method", fontWeight = FontWeight.SemiBold)
                     FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
@@ -182,8 +215,9 @@ fun WalletScreen(vm: LabModel = viewModel()) {
                             Text("Simulate a lost receipt")
                         }
                     }
-                    Action("Send " + money(paise), !vm.busy && paise in 1..cap) {
-                        vm.change(w.send(paise, merchant, channel, interrupt && channel != Channel.ONLINE))
+                    Action("Send " + money(paise), !vm.busy && merchant!=null && paise in 1..cap) {
+                        vm.change(w.send(paise, requireNotNull(merchant), channel, interrupt && channel != Channel.ONLINE))
+                        address=""
                         interrupt = false
                     }
                 } else {
@@ -217,6 +251,6 @@ fun WalletScreen(vm: LabModel = viewModel()) {
                 if (vm.message.isNotEmpty()) Text(vm.message, color = blue)
             }
         }
-        Text("Local simulation only. No real funds, network or radio transfers.", color = slate, fontSize = 13.sp)
+        Text("Demo wallet only. For signed device exchange, open the offline lab. No live funds.", color = slate, fontSize = 13.sp)
     }
 }

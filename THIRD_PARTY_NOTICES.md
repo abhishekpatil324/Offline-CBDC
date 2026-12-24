@@ -34,3 +34,7 @@ THE SOFTWARE.
 ## Razorpay Checkout
 
 The optional Android checkout module resolves Razorpay Checkout 1.6.41 from Maven Central. Its POM identifies the SDK as proprietary. The browser requests Razorpay Standard Checkout from the provider only when opening a test payment. Provider terms apply. No SDK binaries, provider keys or merchant records are redistributed here.
+
+## QR readers and test fixtures
+
+The browser uses [jsQR](https://github.com/cozmo/jsQR) (Apache 2.0). Browser tests generate fictional QR inputs with [node-qrcode](https://github.com/soldair/node-qrcode) (MIT). Android uses [ZXing](https://github.com/zxing/zxing) and [ZXing Android Embedded](https://github.com/journeyapps/zxing-android-embedded) (Apache 2.0). AndroidX Room provides local persistence. Their respective licenses and notices apply.

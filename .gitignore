@@ -7,6 +7,7 @@
 *.key
 *.pem
 *.p12
+*.dpapi
 *.jks
 *.keystore
 *.pfx
