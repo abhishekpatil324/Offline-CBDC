@@ -3,6 +3,7 @@ $ErrorActionPreference = 'Stop'
 . "$PSScriptRoot/local.ps1"
 if (!$env:RELAY_DB_PASSWORD) { throw 'Initialize the project-local database first.' }
 $env:RELAY_MODE = 'SIMULATION'
+. "$PSScriptRoot/phone-tls.ps1"
 $env:RELAY_PEER_STORE = [IO.Path]::GetFullPath((Join-Path $base 'peer-issuer.p12'))
 $protected = Join-Path $base 'peer-password.dpapi'
 if (!(Test-Path -LiteralPath $protected)) {

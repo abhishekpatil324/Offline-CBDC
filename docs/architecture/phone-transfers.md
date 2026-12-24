@@ -20,6 +20,12 @@ Use a separate terminal without issuer credentials for `npm run dashboard`. The 
 
 On another machine provision a dedicated local simulation P-256 signing key in PKCS12 under the alias `peer` with keytool. Set RELAY_PEER_STORE to its absolute path and RELAY_PEER_PASSWORD to its private password of at least 20 characters in the backend process. Use a dedicated PostgreSQL database, the Maven wrapper and Java 21. The peer endpoints are absent in Razorpay Test Mode.
 
+## Secure phone connection
+
+The Windows startup script also provisions a separate PKCS12 server key for HTTPS on 127.0.0.1 port 8443. Keep `.tools/phone-tls.p12` and its DPAPI file private. Build the wallet after provisioning. Gradle embeds only the public certificate from `.tools/phone-tls.der`. A build without this file cannot log in to the phone lab. The local simulation API on 8080 remains available to the desktop console. The signed Android wallet uses only HTTPS and rejects redirects. Browser checkout is separate.
+
+If provisioning manually, use a dedicated EC PKCS12 file with only the alias `phone`, a server authentication certificate with an IP subject alternative name of 127.0.0.1 and a private password of at least 20 characters. Set `RELAY_PHONE_STORE` and `RELAY_PHONE_PASSWORD` in the backend shell. Export the public X.509 certificate in DER format to the path above. After TLS certificate renewal, rebuild and reinstall with app data retained. Changing this key does not change the settlement issuer.
+
 ## Reproduce the software checks
 
 With the API and dashboard running, open a PowerShell terminal at the project root. The opt-in tests create disposable simulation accounts on loopback. Use the local dependency cache after the first build.
@@ -34,7 +40,22 @@ $driver = Get-ChildItem .tools/m2/org/postgresql/postgresql -Recurse -Filter "po
 java.exe --class-path $driver.FullName scripts/AuditLedger.java
 ```
 
-The JVM test uses separate software keys, generated QR images, a byte stream for the Bluetooth message format and encrypted snapshots in memory. Two clients contact the running API for setup and settlement only. The browser test enrolls a disposable device with a Node-generated signature and checks session revocation. The read-only ledger check reports aggregate counts across the whole test database. Counts increase as tests run. Physical camera scans, radios, Android lifecycle behavior, Room writes and hardware key protection need the separate test below.
+The JVM test uses separate software keys, generated QR images, a byte stream for the Bluetooth message format and encrypted snapshots in memory. Two clients contact the running API for setup and settlement only. The browser test enrolls a disposable device with a Node-generated signature and checks session revocation. The read-only ledger check reports aggregate counts across the whole test database. Counts increase as tests run. The [emulator experiment](../research/virtual-phones.md) also exercises Android process restarts and Room writes. Camera scans, radios and hardware key protection need physical phones.
+
+## Two virtual phones without hardware
+
+Use a Windows machine with Android emulator acceleration, the local SDK and Node 24. Run from the root in a fresh shell after starting the signed simulation API. Use the default lab trust profile. Check that the two emulator ports 5560 and 5562 are unused. On the first run install the emulator and AOSP API 31 system image locally if missing.
+
+```powershell
+. ./scripts/local.ps1
+& "$env:ANDROID_HOME/cmdline-tools/19/bin/sdkmanager.bat" "--sdk_root=$env:ANDROID_HOME" emulator "system-images;android-31;default;x86_64"
+./.tools/gradle-8.11.1/bin/gradle.bat -p android -PpeerLab=true :app:assembleDebug :app:assembleDebugAndroidTest :app:testDebugUnitTest :app:lintDebug --max-workers=2 --offline
+./scripts/virtual-phones.ps1 -Issuer "PUBLIC_FINGERPRINT_FROM_THIS_SERVER"
+```
+
+Replace the example with the public simulation issuer fingerprint printed on startup. The argument can be omitted for the local preview when its log is available. The runner starts two named read-only guests without snapshots, configures disposable screen locks and installs the wallet and separate instrumentation APK. Do not install the instrumentation APK on personal phones. Both accounts have disposable credentials. The runner shuts down its guests at the end. Disposable account and journal rows remain in the simulation database for audit.
+
+The test runs the wallet activity, state machine, Android system credential prompt, Android Keystore, Room, QR encoding and decoding, and HTTPS reconciliation. The host copies PNGs between guests over ADB. It checks the QR bytes and purchase identity across process restarts. Airplane mode is enabled with Wi-Fi and mobile data disabled. The server port mappings are removed for the exchange. The host still has a debugging channel to each guest. This does not exercise a physical camera, a Bluetooth radio, a fingerprint sensor or hardware-backed key storage.
 
 ## Prepare two phones
 
@@ -55,7 +76,7 @@ $phones = @('sender-serial','receiver-serial')
 ./scripts/phones.ps1 connect -Serial $phones -Install
 ```
 
-The helper installs the debug APK with app data retained and reverses the USB port for each device. It does not open a LAN port. Use trusted local machines only. The loopback HTTP connection relies on the USB debugging trust relationship. A compromised host or phone can intercept authentication. Do not use personal passwords, bank details or live credentials.
+The helper installs the debug APK with app data retained and reverses only TCP port 8443 on each selected phone. It does not open a LAN port. It leaves other reverse mappings alone. Remove any previous test mapping to port 8080 before testing. Use trusted local machines only. Debugging access can compromise a device even when the app uses HTTPS. Do not use personal passwords, bank details or live credentials.
 
 ## Run a ₹150.75 transfer
 
@@ -87,9 +108,15 @@ Use **Refresh balance** over USB after a reboot, a clock discrepancy or 24 hours
 
 ## Device trust
 
-The default local lab accepts software keys and labels them **Unattested**. The optional stricter profile requires both `RELAY_ATTESTATION_ROOTS` (a locally trusted X.509 root bundle) and `RELAY_ATTESTATION_STATUS` (a local copy of the Android JSON revocation list, updated within 24 hours). Provision both from trusted sources in the backend environment only. Use a separate database for the strict profile. No network download is performed. File age alone cannot authenticate a status list.
+The default local lab accepts software keys and labels them **Unattested**. The optional strict profile requires three settings in the backend process.
 
-During strict enrollment Android requests a certificate chain for the server's five-minute challenge. The backend validates the path against configured roots, checks serial numbers, public key, challenge, hardware security levels and locked verified boot. It accepts only a direct attested leaf. Other chain layouts fail closed. The synthetic certificate test does not establish trust in a real device. The lab does not certify the installed APK identity or continuously recheck hardware state. See [Android attestation](https://developer.android.com/privacy-and-security/security-key-attestation) and the [key description format](https://source.android.com/docs/security/features/keystore/attestation).
+- `RELAY_ATTESTATION_ROOTS` points to a trusted X.509 root bundle.
+- `RELAY_ATTESTATION_STATUS` points to a local copy of the Android JSON revocation list updated within 24 hours. The lab does not fetch it. File age alone cannot authenticate a status list.
+- `RELAY_ATTESTATION_SIGNER_SHA256` is the approved app signing certificate SHA-256 digest in hexadecimal. Use a trusted release record or a trusted local build verified with `apksigner verify --print-certs`. Do not obtain the expected digest from the enrolling phone.
+
+Use separate simulation databases for the two trust profiles. Previously enrolled keys without matching evidence must enroll anew in the strict database. Software-only emulators should remain in the default lab.
+
+During strict enrollment Android requests a certificate chain for the server's five-minute challenge. The backend checks the configured roots, serials, public key, nonce, hardware security levels, per-use authentication and locked verified boot. It expects one package named `dev.offlinecbdc.relay` with one approved signer and a direct attested leaf. Other layouts fail closed. The certificate serials, root digest, signer digest and earliest expiration support rechecking revocation and policy during renewal, grant issuance and new settlement. This does not measure the exact APK binary or continuously attest device state. The certificate tests use synthetic fixtures. See [Android attestation](https://developer.android.com/privacy-and-security/security-key-attestation) and the [key description format](https://source.android.com/docs/security/features/keystore/attestation).
 
 **Renew certificate** requires the active device key and a one-time server nonce. **Prepare replacement key** is for a revoked device after resolving its outstanding evidence. Enroll a new test phone with the same disposable account if the old phone is lost. Revoke the lost device in Operations first. Keep the issuer private key safe. Issuer rollover requires a separate trust migration.
 

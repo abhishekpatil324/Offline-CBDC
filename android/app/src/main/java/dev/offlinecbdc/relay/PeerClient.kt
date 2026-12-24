@@ -1,7 +1,14 @@
 package dev.offlinecbdc.relay
 
-import java.net.HttpURLConnection
+import java.net.Proxy
 import java.net.URL
+import java.security.KeyStore
+import java.security.cert.CertificateFactory
+import java.security.cert.X509Certificate
+import java.util.Base64
+import javax.net.ssl.HttpsURLConnection
+import javax.net.ssl.SSLContext
+import javax.net.ssl.TrustManagerFactory
 import org.json.JSONObject
 
 class Rejected(val code:String):Exception()
@@ -15,6 +22,7 @@ class SyncSchedule {
     fun due(tick:Long)=delayMs!=null && tick>=retryAt
     fun failed(error:Exception,tick:Long=0) {
         delayMs=when {
+            error is javax.net.ssl.SSLException -> null
             error is java.io.IOException || (error is Rejected && error.code=="NOT_SETTLED") ->
                 ((delayMs ?: 8_000L)*2).coerceAtMost(120_000L)
             else -> null
@@ -24,7 +32,20 @@ class SyncSchedule {
 }
 
 /** Only the USB loopback service. Never send a bearer token to a redirected URL. */
-class PeerClient {
+class PeerClient(private val trustedCertificate:String=BuildConfig.PHONE_TLS_CERT) {
+    private val socketFactory by lazy {
+        if(trustedCertificate.isBlank())throw Rejected("PHONE_TLS_NOT_PROVISIONED")
+        val certificate=CertificateFactory.getInstance("X.509")
+            .generateCertificate(Base64.getDecoder().decode(trustedCertificate).inputStream()) as X509Certificate
+        certificate.checkValidity()
+        require(certificate.basicConstraints<0)
+        val trust=KeyStore.getInstance(KeyStore.getDefaultType()).apply {
+            load(null,null)
+            setCertificateEntry("relay-phone",certificate)
+        }
+        val managers=TrustManagerFactory.getInstance(TrustManagerFactory.getDefaultAlgorithm()).apply { init(trust) }
+        SSLContext.getInstance("TLS").apply { init(null,managers.trustManagers,null) }.socketFactory
+    }
     var session=""
     fun reconcile(saved:PhoneState):PhoneState {
         require(session.isNotEmpty() && saved.pending && saved.payment.isNotEmpty())
@@ -61,7 +82,10 @@ class PeerClient {
     }
 
     fun call(path:String,body:JSONObject?=null):JSONObject {
-        val c=URL("http://127.0.0.1:8080/api/$path").openConnection() as HttpURLConnection
+        require(path.matches(Regex("[a-zA-Z0-9/-]{1,140}")) && !path.startsWith("/"))
+        val c=URL("https://127.0.0.1:8443/api/$path").openConnection(Proxy.NO_PROXY) as HttpsURLConnection
+        c.sslSocketFactory=socketFactory
+        c.useCaches=false
         try {
             c.instanceFollowRedirects=false
             c.connectTimeout=4000;c.readTimeout=10000
@@ -75,10 +99,22 @@ class PeerClient {
             }
             if(c.responseCode in 500..599) throw java.io.IOException("Service unavailable")
             if(c.responseCode!=200) {
-                val code=c.errorStream?.bufferedReader()?.use { runCatching { JSONObject(it.readText()).getString("error") }.getOrNull() }
+                val code=c.errorStream?.use { runCatching { boundedJson(it).getString("error") }.getOrNull() }
                 throw Rejected(code?.takeIf { it.matches(Regex("[A-Z_]{1,48}")) }?:"SERVICE_ERROR")
             }
-            return JSONObject(c.inputStream.bufferedReader().use{it.readText()})
+            return c.inputStream.use{boundedJson(it)}
         } finally { c.disconnect() }
+    }
+
+    internal fun boundedJson(stream:java.io.InputStream):JSONObject {
+        val data=java.io.ByteArrayOutputStream()
+        val block=ByteArray(4096)
+        while(true) {
+            val count=stream.read(block)
+            if(count<0)break
+            if(count==0 || count>65536-data.size())throw Rejected("INVALID_RESPONSE")
+            data.write(block,0,count)
+        }
+        return JSONObject(data.toString("UTF-8"))
     }
 }

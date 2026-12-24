@@ -118,7 +118,8 @@ class TwoPhoneTest {
         val matrix=QRCodeWriter().encode(frame,BarcodeFormat.QR_CODE,900,900)
         val pixels=IntArray(900*900){if(matrix[it%900,it/900]) -16777216 else -1}
         val image=BinaryBitmap(HybridBinarizer(RGBLuminanceSource(900,900,pixels)))
-        return QRCodeReader().decode(image).text
+        // This is an exact rendered square. Camera finder-pattern detection is a separate device check.
+        return QRCodeReader().decode(image,mapOf(DecodeHintType.PURE_BARCODE to true)).text
     }
 
     @Test fun qrAndByteStreamSurviveRestartAndLostAcknowledgement(){
@@ -166,6 +167,17 @@ class TwoPhoneTest {
         assertEquals(1250L,addressPaise(upiQr("upi://pay?pa=sample%40demo&am=12.50")!!.second!!))
         assertNull(upiQr("upi://pay?pa=sample%40demo&pa=other@demo"))
         assertEquals("Mobile •••• 0001",maskedAddress("+91 9000000001",true))
+    }
+
+    @Test fun localTrustAndResponseBoundsFailClosed() {
+        val client=PeerClient("")
+        assertEquals("PHONE_TLS_NOT_PROVISIONED",assertThrows(Rejected::class.java){client.call("mode")}.code)
+        assertThrows(IllegalArgumentException::class.java){client.call("//outside")}
+        assertThrows(IllegalArgumentException::class.java){client.call("peer/../mode")}
+        assertThrows(Rejected::class.java){client.boundedJson(ByteArrayInputStream(ByteArray(65537)))}
+        val schedule=SyncSchedule()
+        schedule.failed(javax.net.ssl.SSLHandshakeException("Untrusted certificate"))
+        assertNull(schedule.delayMs)
     }
 
     @Test fun syncBacksOffOnTemporaryFailureAndStopsOnRejectedEvidence() {

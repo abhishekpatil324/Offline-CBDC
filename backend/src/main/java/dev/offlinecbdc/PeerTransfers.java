@@ -42,18 +42,20 @@ class PeerTransfers {
         var prior=one("select * from peer_devices where owner=? and id=? and not revoked and expires>?",owner,d.id(),now());
         if(!prior.isEmpty()) {
             check(prior.get("public_key").equals(encode(d.key().getEncoded())),"DEVICE_DENIED");
-            check(!trust.strict()||!"LAB".equals(prior.get("assurance")),"ATTESTATION_REJECTED");
+            control.checkTrust(d.id());
             return Map.of("certificate",(String)prior.get("certificate"));
         }
         check(db.queryForObject("select count(*) from peer_devices where owner=? and not revoked",Integer.class,owner)<5,"DEVICE_LIMIT");
         if(trust.strict())control.consume(owner,d.id(),nonce);
-        String assurance=trust.verify(d.key(),nonce,chain);
+        var evidence=trust.verify(d.key(),nonce,chain);
         long expires=now()+30*DAY;
         String cert=issuer.sign(certificateBody(d,expires));
         db.update("""
             insert into peer_devices(id,owner,public_key,certificate,expires,assurance) values(?,?,?,?,?,?)
             on conflict(id) do nothing
-            """,d.id(),owner,encode(d.key().getEncoded()),cert,expires,assurance);
+            """,d.id(),owner,encode(d.key().getEncoded()),cert,expires,evidence.level());
+        if(trust.strict())db.update("insert into peer_assurance(device,app_digest,root_digest,serials,valid_until) values(?,?,?,?,?)",
+            d.id(),evidence.app(),evidence.root(),evidence.serials(),evidence.until());
         watch.record(owner,"ENROLLED",d.id(),false,null);
         var device=one("select * from peer_devices where id=? and owner=? and not revoked and expires>?",d.id(),owner,now());
         check(encode(d.key().getEncoded()).equals(device.get("public_key")),"DEVICE_DENIED");
@@ -66,7 +68,7 @@ class PeerTransfers {
         var device=one("select * from peer_devices where owner=? and id=? and not revoked and expires>?",
             owner,request.device(),time);
         check(!device.isEmpty(),"DEVICE_DENIED");
-        check(!trust.strict()||!"LAB".equals(device.get("assurance")),"ATTESTATION_REJECTED");
+        control.checkTrust(request.device());
         reserve(request.proof(),request.id(),request.device(),request.paise(),key((String)device.get("public_key")));
         var prior=one("select * from peer_grants where id=?",request.id());
         if (!prior.isEmpty()) {
@@ -135,9 +137,8 @@ class PeerTransfers {
             b.payment().contains("."+grant.get("token")+"."),"UNKNOWN_GRANT");
         check(db.queryForObject("select count(*) from peer_devices where id in (?,?) and not revoked and expires>?",
             Integer.class,p.sender().id(),request.receiver().id(),now())==2,"DEVICE_DENIED");
-        if(trust.strict())check(db.queryForObject("""
-            select count(*) from peer_devices where id in (?,?) and assurance<>'LAB'
-            """,Integer.class,p.sender().id(),request.receiver().id())==2,"ATTESTATION_REJECTED");
+        control.checkTrust(p.sender().id());
+        control.checkTrust(request.receiver().id());
         check(one("select journal from peer_final where grant_id=? and outcome='CLOSED'",p.grant().id()).isEmpty(),"GRANT_CLOSED");
         check((long)grant.get("expires")>now(),"EXPIRED_GRANT");
         if(!one("select id from peer_postings where grant_id=?",p.grant().id()).isEmpty()) {

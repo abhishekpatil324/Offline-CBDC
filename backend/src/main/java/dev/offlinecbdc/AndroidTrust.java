@@ -19,17 +19,24 @@ final class AndroidTrust {
     private final Set<TrustAnchor> anchors=new HashSet<>();
     private final Path status;
     private final ObjectMapper json;
+    private final String appDigest;
+    private final Set<String> trustedRoots=new HashSet<>();
+    record Evidence(String level,String app,String root,String serials,long until) {}
     AndroidTrust(@Value("${RELAY_ATTESTATION_ROOTS:}") String roots,
-                 @Value("${RELAY_ATTESTATION_STATUS:}") String list,ObjectMapper json) throws Exception {
+                 @Value("${RELAY_ATTESTATION_STATUS:}") String list,
+                 @Value("${RELAY_ATTESTATION_SIGNER_SHA256:}") String signer,ObjectMapper json) throws Exception {
         this.json=json;
-        if(roots.isBlank() && list.isBlank()) { status=null; return; }
-        if(roots.isBlank() || list.isBlank()) throw new IllegalStateException("Incomplete attestation policy");
+        appDigest=signer.toLowerCase(Locale.ROOT).replace(":","");
+        if(roots.isBlank() && list.isBlank() && signer.isBlank()) { status=null; return; }
+        if(roots.isBlank() || list.isBlank() || !appDigest.matches("[a-f0-9]{64}"))
+            throw new IllegalStateException("Attestation requires local roots, status and the approved APK signer");
         status=Path.of(list);
         try(InputStream in=Files.newInputStream(Path.of(roots))) {
             for(var c:CertificateFactory.getInstance("X.509").generateCertificates(in))
                 anchors.add(new TrustAnchor((X509Certificate)c,null));
         }
         if(anchors.isEmpty()) throw new IllegalStateException("No pinned Android attestation roots");
+        for(var anchor:anchors)trustedRoots.add(digest(anchor.getTrustedCert()));
         blocked();
     }
     boolean strict(){ return status!=null; }
@@ -43,8 +50,38 @@ final class AndroidTrust {
         entries.fieldNames().forEachRemaining(s->result.add(new java.math.BigInteger(s,16).toString(16)));
         return result;
     }
-    String verify(PublicKey key,UUID nonce,List<String> chain) {
-        if(!strict()) return "LAB";
+    private static String digest(X509Certificate certificate)throws GeneralSecurityException {
+        return HexFormat.of().formatHex(MessageDigest.getInstance("SHA-256").digest(certificate.getEncoded()));
+    }
+    private void checkApplication(ASN1Sequence authorizations) throws GeneralSecurityException {
+        int found=0;
+        for(var value:authorizations) {
+            var tag=ASN1TaggedObject.getInstance(value);
+            if(tag.getTagNo()!=709)continue;
+            found++;
+            var app=ASN1Sequence.getInstance(ASN1OctetString.getInstance(tag,true).getOctets());
+            var packages=ASN1Set.getInstance(app.getObjectAt(0));
+            var signers=ASN1Set.getInstance(app.getObjectAt(1));
+            if(app.size()!=2 || packages.size()!=1 || signers.size()!=1)throw new GeneralSecurityException();
+            var description=ASN1Sequence.getInstance(packages.getObjectAt(0));
+            if(description.size()!=2 || !Arrays.equals(ASN1OctetString.getInstance(description.getObjectAt(0)).getOctets(),
+                "dev.offlinecbdc.relay".getBytes(StandardCharsets.UTF_8)) ||
+                ASN1Integer.getInstance(description.getObjectAt(1)).getValue().signum()<=0 ||
+                !MessageDigest.isEqual(ASN1OctetString.getInstance(signers.getObjectAt(0)).getOctets(),
+                    HexFormat.of().parseHex(appDigest))) throw new GeneralSecurityException();
+        }
+        if(found!=1)throw new GeneralSecurityException();
+    }
+
+    void recheck(String app,String root,String serials,long expiry) {
+        try {
+            if(!appDigest.equals(app) || !trustedRoots.contains(root) || expiry<=Instant.now().getEpochSecond()
+                || !Collections.disjoint(blocked(),Arrays.asList(serials.split(","))))throw new GeneralSecurityException();
+        } catch(Exception invalid) { throw new IllegalArgumentException("ATTESTATION_REJECTED"); }
+    }
+
+    Evidence verify(PublicKey key,UUID nonce,List<String> chain) {
+        if(!strict()) return new Evidence("LAB",null,null,null,0);
         try {
             if(nonce==null || chain==null || chain.size()<2 || chain.size()>8) throw new GeneralSecurityException();
             var factory=CertificateFactory.getInstance("X.509");
@@ -76,17 +113,27 @@ final class AndroidTrust {
             int level=ASN1Enumerated.getInstance(desc.getObjectAt(1)).intValueExact();
             int keyLevel=ASN1Enumerated.getInstance(desc.getObjectAt(3)).intValueExact();
             if(level<1 || level>2 || keyLevel<1 || keyLevel>2) throw new GeneralSecurityException();
-            boolean locked=false;
+            checkApplication(ASN1Sequence.getInstance(desc.getObjectAt(6)));
+            boolean locked=false,perUse=false;
             for(var field:ASN1Sequence.getInstance(desc.getObjectAt(7))) {
                 var tag=ASN1TaggedObject.getInstance(field);
+                if(tag.getTagNo()==503 || tag.getTagNo()==505)throw new GeneralSecurityException();
+                if(tag.getTagNo()==504)perUse=ASN1Integer.getInstance(tag,true).getValue().signum()>0;
                 if(tag.getTagNo()==704) {
                     var boot=ASN1Sequence.getInstance(tag,true);
                     locked=ASN1Boolean.getInstance(boot.getObjectAt(1)).isTrue() &&
                         ASN1Enumerated.getInstance(boot.getObjectAt(2)).intValueExact()==0;
                 }
             }
-            if(!locked)throw new GeneralSecurityException();
-            return keyLevel==2?"STRONGBOX":"TEE";
+            if(!locked || !perUse)throw new GeneralSecurityException();
+            var serials=new StringJoiner(",");
+            long until=root.getNotAfter().toInstant().getEpochSecond();
+            serials.add(root.getSerialNumber().toString(16));
+            for(var c:path) {
+                serials.add(c.getSerialNumber().toString(16));
+                until=Math.min(until,c.getNotAfter().toInstant().getEpochSecond());
+            }
+            return new Evidence(keyLevel==2?"STRONGBOX":"TEE",appDigest,digest(root),serials.toString(),until);
         } catch(Exception invalid) { throw new IllegalArgumentException("ATTESTATION_REJECTED"); }
     }
 }

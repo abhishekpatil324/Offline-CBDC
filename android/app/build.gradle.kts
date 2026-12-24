@@ -1,8 +1,17 @@
+import java.security.cert.CertificateFactory
+import java.util.Base64
+
 plugins {
     id("com.android.application") version "8.10.1"
     id("org.jetbrains.kotlin.android") version "2.2.21"
     id("org.jetbrains.kotlin.plugin.compose") version "2.2.21"
 }
+// Re-encode a public X.509 certificate only. A checkout without a lab certificate can still build offline.
+val labCertificate = rootProject.file("../.tools/phone-tls.der")
+val labCertificateBase64 = if(labCertificate.isFile) labCertificate.inputStream().use { input ->
+    val cert = CertificateFactory.getInstance("X.509").generateCertificate(input)
+    Base64.getEncoder().encodeToString(cert.encoded)
+} else ""
 android {
     namespace = "dev.offlinecbdc.relay"
     compileSdk = 35
@@ -12,9 +21,11 @@ android {
         targetSdk = 35
         versionCode = 1
         versionName = "0.1.0"
+        testInstrumentationRunner = "dev.offlinecbdc.relay.VirtualRun"
+        buildConfigField("String","PHONE_TLS_CERT","\"$labCertificateBase64\"")
         javaCompileOptions.annotationProcessorOptions.arguments["room.schemaLocation"] = "$projectDir/schemas"
     }
-    buildFeatures { compose = true }
+    buildFeatures { compose = true; buildConfig = true }
     testOptions.unitTests.all {
         it.systemProperty("relay.peerLab", providers.gradleProperty("peerLab").orElse("false").get())
     }

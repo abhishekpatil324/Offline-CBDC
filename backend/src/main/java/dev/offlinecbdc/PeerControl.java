@@ -39,12 +39,19 @@ class PeerControl {
         check(db.update("delete from peer_challenges where owner=? and device=? and nonce=? and expires>?",
             owner,device,nonce,now())==1,"CHALLENGE_EXPIRED");
     }
+    void checkTrust(UUID device) {
+        if(!trust.strict())return;
+        var rows=db.queryForList("select * from peer_assurance where device=?",device);
+        check(rows.size()==1,"ATTESTATION_REJECTED");
+        var r=rows.getFirst();
+        trust.recheck((String)r.get("app_digest"),(String)r.get("root_digest"),(String)r.get("serials"),(long)r.get("valid_until"));
+    }
     Map<String,String> renew(UUID owner,UUID id,PeerApi.Renew input) {
         ledger.lock(owner);
         var rows=db.queryForList("select * from peer_devices where id=? and owner=? and not revoked",id,owner);
         check(!rows.isEmpty(),"DEVICE_DENIED");
         var row=rows.getFirst();
-        check(!trust.strict() || !"LAB".equals(row.get("assurance")),"ATTESTATION_REJECTED");
+        checkTrust(id);
         consume(owner,id,input.nonce());
         var pub=key((String)row.get("public_key"));
         verifyRenewal(input.proof(),renewal(id,input.nonce(),(String)row.get("certificate")),pub);

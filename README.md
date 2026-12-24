@@ -62,6 +62,8 @@ The peer lab requires Android 11+ for secure signing and Android 12+ with compat
 
 The lab can queue multiple payments with distinct grants. [Operations](http://127.0.0.1:5174) now shows outstanding allowances, device trust, review cases, ledger checks and processing times for your account. See the [pre-device experiments](docs/research/pre-device.md) for the reproducible recovery and load tests.
 
+No physical phones are needed for the [two-emulator test](docs/architecture/phone-transfers.md#two-virtual-phones-without-hardware). The test exchanges QR images in airplane mode, stops the wallet process between stages and reconciles over certificate-verified loopback HTTPS. The customer website stays independent.
+
 ## Android demo
 
 Open `android` in Android Studio with Java 21 and SDK 35. From that directory run `.\gradlew.bat testDebugUnitTest assembleDebug` or `./gradlew testDebugUnitTest assembleDebug`. The local debug APK is in `app/build/outputs/apk/debug/app-debug.apk`. Install on your own Android 8 or newer test phone using Android Studio Run or `adb install -r app/build/outputs/apk/debug/app-debug.apk` with one authorized device. The APK and debug signing key stay local.

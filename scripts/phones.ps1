@@ -31,14 +31,20 @@ foreach ($deviceId in $Serial) {
     }
 }
 foreach ($deviceId in $Serial) {
+    $mapped=@(& $adb -s $deviceId reverse --list | Where-Object { $_ -match '^\S+\s+tcp:8443\s+' })
+    if ($LASTEXITCODE -ne 0) { throw 'Cannot check USB port mappings.' }
+    if ($mapped.Count -gt 0 -and $mapped[0] -notmatch '\s+tcp:8443\s+tcp:8443\s*$') {
+        throw 'The phone port already belongs to another service. No mapping was changed.'
+    }
     if ($Action -eq 'disconnect') {
-        & $adb -s $deviceId reverse --remove tcp:8080
+        if ($mapped.Count -eq 0) { continue }
+        & $adb -s $deviceId reverse --remove tcp:8443
     } else {
         if ($Install) {
             & $adb -s $deviceId install -r $apk
             if ($LASTEXITCODE -ne 0) { throw 'APK installation failed. Existing app data must be retained.' }
         }
-        & $adb -s $deviceId reverse tcp:8080 tcp:8080
+        if ($mapped.Count -eq 0) { & $adb -s $deviceId reverse --no-rebind tcp:8443 tcp:8443 }
     }
     if ($LASTEXITCODE -ne 0) { throw 'Could not update the selected USB reverse mapping.' }
 }

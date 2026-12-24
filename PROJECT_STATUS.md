@@ -73,3 +73,20 @@ The [device guide](docs/architecture/phone-transfers.md) supersedes the earlier 
 The final affected suites passed 27 backend tests, 14 Android JVM tests and three Chrome scenarios. With the local environment loaded, run `mvn.cmd -o "-Dmaven.repo.local=$PWD/../.tools/m2" -B verify` from backend while its JAR is stopped. Start the signed simulation API, then run the [Gradle command](docs/architecture/phone-transfers.md#reproduce-the-software-checks) with `-PpeerLab=true`. The two APKs passed v2 signature checks. Lint reported zero errors and 14 warnings. Run `npm.cmd run build -w dashboard` and, with RELAY_PEER_LAB set to true, `npm.cmd run e2e -- peer.spec.ts console.spec.ts checkout.spec.ts`. The guide's read-only ledger audit counted 448 journals and 37 peer transfers across repeated runs with zero exceptions.
 
 The [failure and recovery results](docs/research/pre-device.md) cover 1,000 replay requests and a separate 100,000-transfer SQL fixture, including a forced database shutdown and cold restore. No physical phones, live provider or real funds were used. Attestation is optional and defaults to unattested lab keys. Reconciliation still requires a signed-in foreground app. Partial rollback checks cannot prevent a full device rollback. Only the server makes a claim final.
+
+## Android security and virtual phone milestone
+
+The signed wallet connects only to the provisioned loopback HTTPS server. The separate strict profile checks app identity, per-operation authentication and verified boot. It stores evidence for revocation and expiry checks before renewal, reserving funds or settling a new purchase. Strict profile tests use synthetic certificates. The emulator experiment uses the default unattested lab profile.
+
+The affected suites passed 27 backend tests, 13 Android wallet tests and the browser test for session invalidation after device revocation. Run the [software checks](docs/architecture/phone-transfers.md#reproduce-the-software-checks) with the simulation API, using the wallet-only Gradle command in the [emulator guide](docs/architecture/phone-transfers.md#two-virtual-phones-without-hardware). Run `mvn.cmd -o "-Dmaven.repo.local=$PWD/../.tools/m2" -B verify` in backend before starting that API. Both APKs passed v2 verification. Wallet lint reported zero errors and ten warnings. Run the following from the repository root after building.
+
+```powershell
+. ./scripts/local.ps1
+foreach ($path in @("debug/app-debug.apk","androidTest/debug/app-debug-androidTest.apk")) {
+    & "$env:ANDROID_HOME/build-tools/35.0.0/apksigner.bat" verify --verbose "android/app/build/outputs/apk/$path"
+}
+```
+
+All 11 stages of `./scripts/virtual-phones.ps1` passed on two Android 12 emulators. The signed ₹150.75 exchange ran in airplane mode without API port mappings. The sender rejected a one-paisa alteration and retained the allowance after cancellation via Android's cancellation signal. With the receipt withheld, the sender process restarted and reproduced the identical payment QR. The receiver reconnected first. Both wallets reported one matching journal and final simulated balances of ₹4,849.25 and ₹5,150.75. The guide's read-only `scripts/AuditLedger.java` check found no discrepancies across 528 journals and 47 peer transfers accumulated over repeated runs.
+
+The [test report](docs/research/virtual-phones.md) includes the 120-image regression check. ADB carried the QR images. Physical cameras, BLE radios, biometrics and hardware-backed keys remain untested. The customer website is unchanged. No live funds or external payment service participated.

@@ -63,6 +63,7 @@ class PeerModel(app:Application):AndroidViewModel(app) {
             catch(e:Rejected) {
                 if(e.code=="SIGN_IN"||e.code=="BAD_LOGIN"){ session="";connected=false }
                 if(!quiet || e.code!="NOT_SETTLED")notice=when(e.code){
+                    "PHONE_TLS_NOT_PROVISIONED" -> "This build has no lab certificate. Install the wallet built for this computer."
                     "NOT_SETTLED" -> "No server receipt yet. Keep this payment and ask the receiver to sync."
                     "GRANT_ALREADY_SPENT","CONFLICTING_EVIDENCE","DEVICE_DENIED","EXPIRED_GRANT" ->
                         "Held for review · "+e.code+". Keep the original evidence."
@@ -70,6 +71,7 @@ class PeerModel(app:Application):AndroidViewModel(app) {
                 }
             }
             catch(_:ClockRejected) { notice="Clock check required. Set automatic time and refresh over USB before signing." }
+            catch(_:javax.net.ssl.SSLException){ notice="Could not verify the lab connection. Check the wallet build and computer certificate." }
             catch(_:java.io.IOException){ if(!quiet)notice="Connection unavailable. Keep this transfer and check the USB link." }
             catch(_:IllegalArgumentException){ notice="Invalid, expired or mismatched evidence. No new payment confirmed." }
             catch(_:Exception){ notice="Could not confirm this action. Unlock your phone and reopen the lab. Keep app data." }
@@ -87,11 +89,18 @@ class PeerModel(app:Application):AndroidViewModel(app) {
         val w=state!!
         require(w.username.isEmpty()||alias==w.username)
         check(api("mode").getString("mode")=="SIMULATION")
+        session=""
         session=api(if(register)"register" else "login",
             JSONObject().put("username",alias).put("password",password)).getString("token")
-        publicRoot=api("peer/issuer").getString("issuer")
-        Proof.key(publicRoot)
-        require(w.issuer.isEmpty()||w.issuer==publicRoot)
+        try {
+            publicRoot=api("peer/issuer").getString("issuer")
+            Proof.key(publicRoot)
+            require(w.issuer.isEmpty()||w.issuer==publicRoot)
+        } catch(e:Exception) {
+            session=""
+            connected=false
+            throw e
+        }
         if(w.username.isEmpty())save(w.copy(username=alias))
         attempts.clear()
         connected=true

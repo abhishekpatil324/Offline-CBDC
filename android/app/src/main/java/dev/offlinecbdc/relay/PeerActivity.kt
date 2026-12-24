@@ -61,9 +61,10 @@ class PeerActivity:ComponentActivity() {
     }
     private fun stopRadio(){ if(Build.VERSION.SDK_INT>=31) radio?.stop();radioStatus="" }
     override fun onStop(){stopRadio();super.onStop()}
-    override fun onDestroy(){prompt?.cancel();if(Build.VERSION.SDK_INT>=31) radio?.close();super.onDestroy()}
+    internal fun cancelSigning(){prompt?.cancel()}
+    override fun onDestroy(){cancelSigning();if(Build.VERSION.SDK_INT>=31) radio?.close();super.onDestroy()}
 
-    private fun authorize(label:String,action:(Signature)->Unit) {
+    internal fun authorize(label:String,action:(Signature)->Unit) {
         if(vm.busy||prompting)return
         stopRadio()
         try {
