@@ -2,14 +2,16 @@ import { useEffect, useRef, useState, type ReactNode } from 'react'
 import { createRoot } from 'react-dom/client'
 import {
   ArrowRight, ArrowUpRight, Banknote, Bluetooth, Check, ChevronDown, ChevronRight,
-  Eye, EyeOff, Info, Plus, QrCode, ReceiptText, Signal,
+  Eye, EyeOff, Info, Plus, ScanLine, Smartphone, AtSign, QrCode, ReceiptText, Signal,
   Wifi, WifiOff, X, Clock3, CircleAlert
 } from 'lucide-react'
 import '@fontsource-variable/manrope'
 import { Merchant, Ridges } from './Artwork'
 import { BalanceSheet, CashCounter, Purse, TransferPath } from './Money'
 import { transact } from './store'
-import { available, format, paise, recipients, remaining, type Channel, type Command, type Entry, type Wallet } from './wallet'
+import { available, format, paise, remaining, type Channel, type Command, type Entry, type Wallet } from './wallet'
+import {methodsToPay,parsePayee,type Payee,type Method as PayeeMethod} from './recipient'
+import {Recipient} from './PayeeSheet'
 import './style.css'
 import './studio.css'
 import { Experience, finishes, Logotype, type Destination, type Preset } from './Experience'
@@ -121,8 +123,8 @@ function App(){
   }
   const activity=page==='activity'
   const [show,reveal] = useState(true)
-  const [recipient,choose] = useState<string>(recipients[0])
-  const [other,custom] = useState('')
+  const [recipient,choose] = useState<Payee>()
+  const [picker,pick] = useState<PayeeMethod>('Scan & Pay')
   const [amount,price] = useState('150')
   const [funding,fund] = useState('500')
   const [channel,via] = useState<'QR'|'Bluetooth'>('Bluetooth')
@@ -160,6 +162,7 @@ function App(){
       perform({type:'connect',online:false},()=>{
         via('Bluetooth')
         simulate(preset==='recovery')
+        choose(parsePayee('UPI ID','example@demo'))
         price(String(Math.min(15000,remaining(wallet))/100))
         change()
       })
@@ -194,10 +197,11 @@ function App(){
   const pending=wallet.entries.filter(e=>e.phase==='pending').length
   const added=paise(funding)
   const send=()=>{
-    if (invalid || lost) return
+    if (invalid || lost || !recipient) return
     const id=intent.current
-    perform({type:'send',id,recipient,amount:pay,channel:method,interrupt},()=>{
+    perform({type:'send',id,recipient:recipient.masked,amount:pay,channel:method,interrupt},()=>{
       intent.current=crypto.randomUUID()
+      choose(undefined)
       simulate(false)
       receipt(id)
     })
@@ -241,13 +245,14 @@ function App(){
             <h1>Send money</h1>
             <fieldset><legend>Send to</legend>
               <div className="recipients">
-              {recipients.map(name=><button key={name} aria-pressed={recipient===name} onClick={()=>choose(name)}>
-                <Merchant name={name}/><span>{name}</span>{recipient===name&&<Check className="tick"/>}
-              </button>)}
-              <button aria-label="New recipient" aria-pressed={recipient===other} onClick={()=>open('recipient')}>
-                <Merchant name={other&&recipient===other?other:'+'}/><span>{other&&recipient===other?other:'New'}</span>
-              </button></div>
-              {recipient===other&&<p className="custom-name">Sending to {recipient}</p>}
+              {methodsToPay.map((label,i)=>{
+                const Icon=[ScanLine,Smartphone,AtSign][i]
+                return <button key={label} aria-pressed={recipient?.method===label} onClick={()=>{pick(label);open('recipient')}}>
+                  <span className={'sign sign'+i}><Icon size={27} aria-hidden="true"/></span>
+                  <span>{label}</span>{recipient?.method===label&&<Check className="tick"/>}
+                </button>
+              })}</div>
+              {recipient&&<p className="custom-name">Unverified · {show?recipient.address:recipient.masked}</p>}
             </fieldset>
             <Amount value={amount} setValue={price} choices={[50,100,200,500]} count={()=>open('cash')}/>
             <div className="payment-method">
@@ -258,7 +263,7 @@ function App(){
               {!wallet.online&&<label className="interrupt"><input type="checkbox" checked={interrupt} onChange={e=>simulate(e.target.checked)}/> Simulate a lost receipt</label>}
             </div>
             {invalid&&<div role="alert">{invalid}</div>}
-            <button className="primary" disabled={!!invalid||busy} onClick={send}>
+            <button className="primary" disabled={!recipient||!!invalid||busy} onClick={send}>
               {pay?'Send '+format(pay):'Send money'} <ArrowUpRight size={21}/>
             </button>
           </>}
@@ -268,7 +273,7 @@ function App(){
       <HistoryList key={String(activity)} wallet={wallet} expanded={activity} all={()=>browse(true)} show={show} open={receipt}/>
     </main>
     <footer>Simulated funds only <span>·</span> Offline-CBDC <a href={repo}>GitHub <ArrowUpRight size={14}/></a></footer>
-    {modal&&<Sheet receipt={modal==='receipt'} close={()=>open(null)} title={({help:'How it works',fund:'Add demo money',method:'Payment method',recipient:'New recipient',
+    {modal&&<Sheet receipt={modal==='receipt'} close={()=>open(null)} title={({help:'How it works',fund:'Add demo money',method:'Payment method',recipient:picker,
       receipt:current?.phase==='uncertain'?'Recover payment':'Receipt',allowance:'Offline allowance',
       balance:'Available balance',cash:'Count demo cash'})[modal]}>
       {modal==='balance'&&<BalanceSheet wallet={wallet} show={show} toggle={()=>reveal(!show)} open={receipt}/>}
@@ -301,16 +306,9 @@ function App(){
         }}>Add {format(added)}</button></>:<>
           <p>Reconnect to add demo funds. Pending receipts will settle.</p>
           <button className="primary" onClick={()=>connect('Online',()=>open('fund'))}>Reconnect</button></>)}
-      {modal==='recipient'&&<form onSubmit={e=>{
-        e.preventDefault()
-        const name=String(new FormData(e.currentTarget).get('recipient')).trim()
-        if(!name || name==='+'){alert('Enter a demo name.');return}
-        choose(name);custom(name);open(null)
-      }}>
-        <label>Demo name<input name="recipient" autoComplete="off" maxLength={28} required defaultValue={other} placeholder="e.g. Corner Bakery"/></label>
-        <p>Use a fictional name. This demo cannot pay a real account.</p>
-        <button className="primary">Use recipient</button>
-      </form>}
+      {modal==='recipient'&&<Recipient method={picker} onChoose={value=>{
+        choose(value);if(value.amount)price(value.amount);open(null)
+      }}/>}
       {modal==='allowance'&&<>
         <p>Up to ₹500 of your available balance can be used offline. Each pending payment reduces that limit. Reconnecting settles acknowledged payments.</p>
         <p>Missing receipts need recovery. A timeout never releases those funds.</p>

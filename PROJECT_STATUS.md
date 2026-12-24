@@ -45,3 +45,9 @@ Gradle 8.11.1 with `-p android -Pcheckout testDebugUnitTest assembleDebug --offl
 Open checks include a real Razorpay Test Mode account and auto-capture configuration, provider delivery to an approved endpoint, test report availability and Android device acceptance. No physical phone, issuer, bank, payout, live merchant or public webhook was used. QR and BLE on the offline demo remain simulated. The next device milestone is authenticated two-phone transfer and recovery with a durable outbox.
 
 Both TypeScript workspaces passed `npm run build` with the existing 567.16 kB lazy Three.js chunk warning. `npm test` passed four wallet units. `npm run e2e` passed twelve Chrome tests, including the simulation API and a separate browser checkout with intercepted provider and API responses. Desktop and 375 px screenshots were inspected. The checkout recovered the same ₹150.75 request across reload, then matched a synthetic report and submitted one confirmed refund.
+
+## Wallet recipient selection
+
+Scan & Pay, Mobile Number and UPI ID replace the preset recipients. Camera and image scanning decode UPI QR details locally, never open a supplied URL and require a separate Send action. The browser saves masked recipient labels only for new transfers. These are unverified simulation destinations. No bank lookup, account discovery or UPI transaction occurs.
+
+Both workspaces passed `npm run build`, `npm test` passed six tests and `npm run e2e` passed 13 Chrome scenarios. Inspected desktop and phone-width renders. The QR image test ran offline in a browser with generated data. No camera hardware was exercised.

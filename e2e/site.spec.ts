@@ -1,8 +1,30 @@
 import {test,expect,type Page} from '@playwright/test'
+import {toBuffer} from 'qrcode'
 
 const home='http://127.0.0.1:5173/'
 const site=home+'#wallet'
 const click=(page:Page,name:string)=>page.getByRole('button',{name,exact:true}).click()
+async function pickPayee(page:Page){
+  await click(page,'UPI ID')
+  await page.getByRole('textbox',{name:'UPI ID'}).fill('sample@demo')
+  await click(page,'Use recipient')
+}
+
+test('a scanned QR requires review and never opens a URL',async({page,context})=>{
+  await page.goto(site)
+  await expect(page.getByRole('button',{name:'Send ₹150'})).toBeDisabled()
+  await click(page,'Scan & Pay')
+  await context.setOffline(true)
+  const scan=async(value:string)=>page.locator('input[type=file]').setInputFiles({
+    name:'sample.png',mimeType:'image/png',buffer:await toBuffer(value)
+  })
+  await scan('https://example.org')
+  await expect(page.getByRole('alert')).toContainText('UPI')
+  await scan('upi://pay?pa=sample%40demo&am=11.25&cu=INR')
+  await expect(page.getByText(/Unverified · sample@demo/)).toBeVisible()
+  await expect(page.getByRole('button',{name:'Send ₹11.25'})).toBeEnabled()
+  await expect(page.getByTestId('balance')).toHaveText('₹5,000.00')
+})
 
 test('turn the metal card, choose a finish and recover the same purchase',async({page})=>{
   const errors:string[]=[]
@@ -104,6 +126,7 @@ test('counting notes is optional and payment stays on hold until the receipt is 
   await expect(page.getByRole('dialog')).not.toContainText('5,000')
   await click(page,'Close')
   await click(page,'Reveal balances')
+  await pickPayee(page)
   await click(page,'Change connection')
   await page.getByRole('dialog').getByText('Bluetooth').click()
   await click(page,'Count cash')
@@ -171,17 +194,17 @@ test('wallet is usable immediately on desktop and mobile',async({page})=>{
     expect(await page.evaluate(()=>document.body.scrollWidth)).toBe(width)
   }
   await page.screenshot({path:'docs/design/wallet-mobile.png',fullPage:true})
-  await click(page,'Metro')
+  await pickPayee(page)
   await page.getByLabel('Amount in rupees').fill('12.75')
   await click(page,'Send ₹12.75')
   const receipt=page.getByRole('dialog')
-  await expect(receipt).toContainText('Metro')
+  await expect(receipt).toContainText('sa•••@demo')
   await expect(receipt).toContainText('Settled')
   await page.screenshot({path:'docs/design/receipt.png'})
   await click(page,'Done')
   await expect(page.getByTestId('balance')).toHaveText('₹4,987.25')
   await click(page,'Activity')
-  await page.getByRole('searchbox').fill('Metro')
+  await page.getByRole('searchbox').fill('@demo')
   await expect(page.locator('.entry')).toHaveCount(1)
   expect(errors).toEqual([])
 })
@@ -189,6 +212,7 @@ test('wallet is usable immediately on desktop and mobile',async({page})=>{
 for(const [method,alt] of [['Bluetooth','QR'],['QR code','Bluetooth']]){
   test(method+' survives reload and alternate recovery',async({page})=>{
     await page.goto(site)
+    await pickPayee(page)
     await click(page,'Change connection')
     await page.getByRole('dialog').getByText(method,{exact:false}).first().click()
     await page.getByLabel('Simulate a lost receipt').check()
@@ -213,10 +237,11 @@ test('another tab sees the same balance, custom recipient and funding',async({pa
   const second=await context.newPage()
   await second.goto(site)
   await expect(second.getByTestId('balance')).toBeVisible()
-  await click(page,'New recipient')
-  await page.getByLabel('Demo name').fill('Valley Bakery')
+  await click(page,'Mobile Number')
+  await page.getByRole('textbox',{name:'Mobile Number'}).fill('9000000001')
   await click(page,'Use recipient')
   await click(page,'Send ₹150')
+  await expect(page.getByRole('dialog')).toContainText('Mobile •••• 0001')
   await expect(second.getByTestId('balance')).toHaveText('₹4,850.00')
   await click(second,'Add money')
   await click(second,'Add ₹500')
@@ -235,6 +260,7 @@ test('offline submission works with no external connection',async({page,context}
   await page.goto(site)
   await page.setViewportSize({width:390,height:844})
   await expect(page.getByRole('button',{name:'Send ₹150'})).toBeInViewport({ratio:1})
+  await pickPayee(page)
   await click(page,'Change connection')
   await page.getByRole('dialog').getByText('Bluetooth').click()
   await context.setOffline(true)

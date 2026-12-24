@@ -12,13 +12,13 @@ Read [progress](PROJECT_STATUS.md), [decisions](DECISIONS.md), [reference implem
 
 ## Try the wallet first
 
-With Node 24 and npm 11, run `npm ci --ignore-scripts` and `npm run website` at the root. Go straight to [the wallet](http://127.0.0.1:5173/#wallet). No sign-in or backend is required. Choose a demo merchant or enter a fictional name, set the amount and press **Send**.
+With Node 24 and npm 11, run `npm ci --ignore-scripts` and `npm run website` at the root. Go straight to [the wallet](http://127.0.0.1:5173/#wallet). Choose **Scan & Pay**, **Mobile Number** or **UPI ID**, review the address and amount, then press **Send**. Use fictional details. The browser can read a UPI payment QR from a camera or image locally. It checks the format and saves a masked activity label. It does not verify a bank account or initiate UPI.
 
 The [interactive overview](http://127.0.0.1:5173/) opens on a spring pool. Tap the water for ripples. Drag, tap or use the arrow keys to turn the card. Pick a finish to change the wallet too. Scroll for two guided examples, or choose **Open wallet** at any point. Skip the intro with Escape, scrolling or the skip button. The circular arrow replays it. The overview respects reduced motion.
 
 In the wallet, **Details** shows how much you can spend offline and what is on hold. Tap a held payment to open its receipt. **Count cash** lets you add demo notes and undo the last one. Choose **Use** to fill the amount. Only **Send** creates a payment.
 
-To test recovery, switch **Payment method** to Bluetooth or QR code, enable **Simulate a lost receipt** and send. Reload, open recovery, use the other channel and reconnect. Check the purchase ID and the single debit in Activity. The ₹5,000 opening credit, ₹500 offline allowance and all payments are simulated. The browser keeps its own IndexedDB history. Clearing site storage resets it. No banking, camera or radio access is used.
+To test recovery, switch **Payment method** to Bluetooth or QR code, enable **Simulate a lost receipt** and send. Reload, open recovery, use the other channel and reconnect. Check the purchase ID and the single debit in Activity. The ₹5,000 opening credit, ₹500 offline allowance and all browser payments are simulated. The browser keeps its own IndexedDB history. Clearing site storage resets it.
 
 ![RELAY wallet](docs/design/wallet.png)
 

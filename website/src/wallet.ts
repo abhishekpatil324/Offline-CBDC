@@ -1,6 +1,5 @@
 // Isolated browser exercise. All values are integer paise, never provider obligations.
 export const limit = 50_000
-export const recipients = ['Hill Café', 'Fresh Mart', 'Metro', 'Bookshop'] as const
 export type Channel = 'Online' | 'Bluetooth' | 'QR'
 type Phase = 'uncertain' | 'pending' | 'settled'
 export type Entry = {
@@ -77,7 +76,7 @@ export function transition(wallet: Wallet, action: Command): Wallet {
     if (!wallet.online) throw Error('Reconnect to add demo funds.')
     if (available(wallet) + action.amount > 1_000_000) throw Error('Demo balance cannot exceed ₹10,000.')
   } else {
-    if (!recipient || recipient.length > 28) throw Error('Choose a recipient.')
+    if (!recipient || recipient.length > 48) throw Error('Choose a recipient.')
     if (entries.some(e => e.phase === 'uncertain')) throw Error('Recover your previous receipt first.')
     if (wallet.online !== (channel === 'Online')) throw Error('Connection changed. Check the payment method.')
     if (action.amount > available(wallet)) throw Error('Insufficient balance.')

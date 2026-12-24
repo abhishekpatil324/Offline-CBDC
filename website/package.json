@@ -7,6 +7,7 @@
     "build": "tsc --noEmit && vite build"
   },
   "dependencies": {
+    "jsqr": "^1.4.0",
     "three": "0.188.0"
   },
   "devDependencies": {
