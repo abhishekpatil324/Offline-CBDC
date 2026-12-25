@@ -36,7 +36,7 @@ With the API and dashboard running, open a PowerShell terminal at the project ro
 $env:RELAY_PEER_LAB = 'true'
 npm.cmd run e2e -- peer.spec.ts
 Remove-Item Env:RELAY_PEER_LAB
-$driver = Get-ChildItem .tools/m2/org/postgresql/postgresql -Recurse -Filter "postgresql-*.jar" | Select-Object -First 1
+$driver = Get-ChildItem .tools/m2/org/postgresql/postgresql -Recurse -Filter "postgresql-42.7.15.jar" | Select-Object -First 1
 java.exe --class-path $driver.FullName scripts/AuditLedger.java
 ```
 

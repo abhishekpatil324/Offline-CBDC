@@ -1,6 +1,6 @@
 package dev.offlinecbdc;
 
-import com.fasterxml.jackson.databind.*;
+import tools.jackson.databind.*;
 import java.time.LocalDate;
 import java.util.*;
 import java.util.concurrent.*;
@@ -8,8 +8,8 @@ import javax.crypto.Mac;
 import javax.crypto.spec.SecretKeySpec;
 import org.junit.jupiter.api.*;
 import org.springframework.beans.factory.annotation.Autowired;
-import org.springframework.boot.test.autoconfigure.web.client.AutoConfigureMockRestServiceServer;
-import org.springframework.boot.test.autoconfigure.web.servlet.AutoConfigureMockMvc;
+import org.springframework.boot.restclient.test.autoconfigure.AutoConfigureMockRestServiceServer;
+import org.springframework.boot.webmvc.test.autoconfigure.AutoConfigureMockMvc;
 import org.springframework.boot.test.context.SpringBootTest;
 import org.springframework.jdbc.core.JdbcTemplate;
 import org.springframework.mock.http.client.MockClientHttpRequest;
@@ -51,7 +51,7 @@ class CheckoutTest {
     @Autowired JdbcTemplate db;
     @Autowired MockMvc http;
     @Autowired ObjectMapper json;
-    @Autowired org.springframework.boot.test.web.client.MockServerRestClientCustomizer clientMocks;
+    @Autowired org.springframework.boot.restclient.test.MockServerRestClientCustomizer clientMocks;
     MockRestServiceServer provider;
     @org.springframework.boot.test.web.server.LocalServerPort int port;
     UUID owner,purchase=randomUUID();
@@ -98,9 +98,9 @@ class CheckoutTest {
             .andRespond(req -> {
                 JsonNode data=json.readTree(((MockClientHttpRequest)req).getBodyAsBytes());
                 assertEquals(12550,data.get("amount").intValue());
-                assertEquals("INR",data.get("currency").asText());
+                assertEquals("INR",data.get("currency").asString());
                 assertEquals(CREATING,orders.get(owner,purchase).state());
-                return withSuccess(orderBody(data.get("receipt").asText()),APPLICATION_JSON).createResponse(req);
+                return withSuccess(orderBody(data.get("receipt").asString()),APPLICATION_JSON).createResponse(req);
             });
         var o=checkout.create(owner,purchase,12550);
         assertEquals(READY,o.state());
@@ -132,13 +132,13 @@ class CheckoutTest {
             var mode=java.net.http.HttpRequest.newBuilder(java.net.URI.create(root+"mode")).GET().build();
             var modeResponse=client.send(mode,java.net.http.HttpResponse.BodyHandlers.ofString());
             assertEquals(200,modeResponse.statusCode());
-            assertEquals("RAZORPAY_TEST",json.readTree(modeResponse.body()).get("mode").asText());
+            assertEquals("RAZORPAY_TEST",json.readTree(modeResponse.body()).get("mode").asString());
             var request=java.net.http.HttpRequest.newBuilder(java.net.URI.create(root+"checkout"))
                 .header("Authorization",auth).GET().build();
             var response=client.send(request,java.net.http.HttpResponse.BodyHandlers.ofString());
             assertEquals(200,response.statusCode());
             var data=json.readTree(response.body());
-            assertEquals(key,data.get("keyId").asText());
+            assertEquals(key,data.get("keyId").asString());
             assertTrue(data.get("orders").isEmpty());
             assertFalse(response.body().contains(secret));
             assertFalse(response.body().contains(webhook));

@@ -36,6 +36,9 @@ jobs:
           curl --noproxy '*' --fail --retry 30 --retry-connrefused --retry-delay 2 http://127.0.0.1:8080/api/mode
           node scripts/check-api.mjs
           kill "$!"
+      - name: Check resolved backend packages against OSV
+        shell: pwsh
+        run: ./scripts/scan-jvm.ps1 -Scope backend -MavenRepo "$HOME/.m2/repository"
       - name: Deploy and check the isolated simulation on the runner
         shell: bash
         run: |
@@ -64,7 +67,13 @@ jobs:
           distribution: temurin
           java-version: '21'
       - name: Compile the test APK and run wallet tests without a local issuer
-        run: cd android && ./gradlew --no-daemon :app:testDebugUnitTest :app:assembleDebugAndroidTest :app:assembleDebug :app:lintDebug
+        run: |
+          cd android
+          ./gradlew :app:testDebugUnitTest :app:assembleDebugAndroidTest :app:assembleDebug :app:lintDebug
+          ./gradlew :app:dependencies --configuration debugRuntimeClasspath --console=plain > "$RUNNER_TEMP/wallet-report"
+      - name: Check resolved wallet packages against OSV
+        shell: pwsh
+        run: ./scripts/scan-jvm.ps1 -Scope wallet -AndroidReport "$env:RUNNER_TEMP/wallet-report"
   dependencies:
     runs-on: ubuntu-latest
     timeout-minutes: 10

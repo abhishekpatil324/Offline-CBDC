@@ -30,7 +30,7 @@ Run these once with the signed simulation server active. They create 23 disposab
 node.exe scripts/fresh-payments.mjs
 node.exe scripts/exchange-drill.mjs
 . ./scripts/local.ps1
-$driver = Get-ChildItem .tools/m2/org/postgresql/postgresql -Recurse -Filter "postgresql-*.jar" | Select-Object -First 1
+$driver = Get-ChildItem .tools/m2/org/postgresql/postgresql -Recurse -Filter "postgresql-42.7.15.jar" | Select-Object -First 1
 java.exe --class-path $driver.FullName scripts/AuditLedger.java
 ```
 
@@ -42,6 +42,25 @@ java.exe --class-path $driver.FullName scripts/AuditLedger.java
 These are single local runs with other workloads present. Fresh loop timing includes authorizations and signatures but excludes account setup and final checks. The replay loop targets previously recorded decisions. Comparing their latencies does not establish a production throughput guarantee.
 
 After these workloads and the emulator run, the read-only database check counted 826 journals and 176 peer transfers across repeated tests. It found zero broken audit seals, inconsistent deliveries, pending deliveries, unbalanced journals, negative balances, erroneous releases, wrong counterparties, terminal-state errors or cross-mode accounts. Counts change when the tests run again.
+
+## Security update and regression checks
+
+The measurements above record the initial five-phase build. A follow-up Java dependency review matched 12 packages to published advisories. The backend moved to Spring Boot 4.2.1, Jackson 3 and the JDBC starter. The previous application already used explicit JDBC transactions and no JPA entities. The standalone PostgreSQL drills now select driver 42.7.15. The commands below use PowerShell 7 and the project-local tool cache. Start with a disposable loopback database and stop the API before replacing its JAR.
+
+```powershell
+. ./scripts/local.ps1
+Push-Location backend
+mvn.cmd -ntp "-Dmaven.repo.local=$PWD/../.tools/m2" -B verify
+Pop-Location
+./.tools/gradle-8.11.1/bin/gradle.bat -p android :app:dependencies --configuration debugRuntimeClasspath --console=plain --max-workers=2 --offline --no-daemon *> .tools/phone-classpath.log
+./scripts/scan-jvm.ps1
+```
+
+The scan reads resolved Maven test dependencies and the debug wallet runtime graph. It sends public package names and versions to the [OSV batch API](https://api.osv.dev/v1/querybatch). Only use it for public dependency coordinates. The updated build returned zero flagged packages among 117 backend and 100 Android coordinates. The scan does not cover the checkout APK, images, build tooling or vulnerabilities absent from that feed. The CI jobs check each graph independently. Advisory results can change over time.
+
+The upgraded server passed 31 tests, including rollback assertions for fractional paise, duplicate amounts and trailing input. The same browser checks, OpenAPI export, isolated container test, PostgreSQL recovery drill and 1,000-request replay experiment passed again. Review the [Spring Boot migration notes](https://github.com/spring-projects/spring-boot/wiki/Spring-Boot-4.0-Migration-Guide) and [springdoc compatibility table](https://springdoc.org/) when updating the framework.
+
+Running `./scripts/virtual-phones.ps1` against the upgraded backend passed the same 16 stages and produced matching confirmations for both purchases. Rerunning the read-only audit above after the browser and Android checks counted 858 journals and 181 peer transfers across repeated local runs, with zero errors or outstanding deliveries.
 
 ## Recovery and standby promotion
 

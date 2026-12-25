@@ -7,7 +7,7 @@ import java.security.*;
 import java.security.cert.*;
 import java.time.*;
 import java.util.*;
-import com.fasterxml.jackson.databind.ObjectMapper;
+import tools.jackson.databind.ObjectMapper;
 import org.bouncycastle.asn1.*;
 import org.springframework.beans.factory.annotation.Value;
 import org.springframework.stereotype.Component;
@@ -47,7 +47,7 @@ final class AndroidTrust {
         var entries=json.readTree(status.toFile()).path("entries");
         if(!entries.isObject())throw new IOException("Invalid revocation snapshot");
         Set<String> result=new HashSet<>();
-        entries.fieldNames().forEachRemaining(s->result.add(new java.math.BigInteger(s,16).toString(16)));
+        entries.propertyNames().forEach(s->result.add(new java.math.BigInteger(s,16).toString(16)));
         return result;
     }
     private static String digest(X509Certificate certificate)throws GeneralSecurityException {

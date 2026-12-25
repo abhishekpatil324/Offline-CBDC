@@ -9,7 +9,7 @@ import java.util.*;
 import java.util.concurrent.*;
 import java.net.URI;
 import java.net.http.*;
-import com.fasterxml.jackson.databind.*;
+import tools.jackson.databind.*;
 import org.junit.jupiter.api.*;
 import static org.junit.jupiter.api.Assertions.*;
 import org.springframework.beans.factory.annotation.Autowired;
@@ -126,6 +126,25 @@ class PeerTransfersTest {
             return client.send(builder.build(),HttpResponse.BodyHandlers.ofString());
         }
     }
+    @Test void reservationRejectsAmbiguousAmountsBeforePosting() throws Exception {
+        UUID id=UUID.randomUUID();
+        var reservation=new PeerApi.Hold(id,payer.device,1000,signed(payer.keys,reserveBody(id,payer.device,1000)));
+        String clean=json.writeValueAsString(reservation);
+        String amount="\"paise\":1000";
+        assertTrue(clean.contains(amount));
+        try(var http=HttpClient.newHttpClient()){
+            for(String wire:List.of(clean.replace(amount,amount+".5"),
+                    clean.replace(amount,"\"paise\":2500,"+amount),clean+" {}")){
+                var request=HttpRequest.newBuilder(URI.create("http://127.0.0.1:"+port+"/api/peer/holds"))
+                    .header("Authorization","Bearer "+sessions.get(payer.user))
+                    .header("Content-Type","application/json").POST(HttpRequest.BodyPublishers.ofString(wire)).build();
+                assertEquals(400,http.send(request,HttpResponse.BodyHandlers.discarding()).statusCode());
+            }
+        }
+        assertEquals(20000,balance(payer,"RESERVED"));
+        assertEquals(0,db.queryForObject("select count(*) from peer_grants where id=?",Integer.class,id));
+    }
+
     @Test void peerRoutesVerifyProofAndReturnSignedSettlement() throws Exception {
         var b=exchange(receiver,20000);
         assertEquals(401,send("sync",null,b).statusCode());
@@ -139,8 +158,8 @@ class PeerTransfersTest {
         assertEquals(200,status.statusCode());
         var evidence=json.readTree(status.body());
         assertEquals(json.readTree(response.body()).get("id"),evidence.get("id"));
-        UUID journal=UUID.fromString(evidence.get("id").asText());
-        confirmPosted(evidence.get("proof").asText(),postedBody(journal,b.purchase(),20000,PeerProof.hash(b.payment()),b.receipt()),issuer.key());
+        UUID journal=UUID.fromString(evidence.get("id").asString());
+        confirmPosted(evidence.get("proof").asString(),postedBody(journal,b.purchase(),20000,PeerProof.hash(b.payment()),b.receipt()),issuer.key());
         assertEquals(409,send("purchases/"+b.purchase(),newPhone().user,null).statusCode());
     }
     @Test void policyLimitsMultipleGrantsAndRejectsWrongClock() throws Exception {
@@ -260,7 +279,7 @@ class PeerTransfersTest {
         assertEquals(20000,balance(payer,"RESERVED"));
         var answer=send("sync",receiver.user,bundle);
         assertEquals(200,answer.statusCode());
-        UUID id=UUID.fromString(json.readTree(answer.body()).path("id").asText());
+        UUID id=UUID.fromString(json.readTree(answer.body()).path("id").asString());
         String trace=answer.headers().firstValue("traceparent").orElseThrow().split("-")[1];
         assertEquals(trace,db.queryForObject("select trace_id from peer_outbox where journal=?",String.class,id));
         int batches=db.queryForObject("select count(*)/100+1 from peer_outbox where delivered is null",Integer.class);

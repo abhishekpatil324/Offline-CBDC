@@ -10,7 +10,7 @@ import org.apache.tomcat.util.net.SSLHostConfig;
 import org.apache.tomcat.util.net.SSLHostConfigCertificate;
 import org.springframework.beans.factory.annotation.Value;
 import org.springframework.boot.autoconfigure.condition.ConditionalOnProperty;
-import org.springframework.boot.web.embedded.tomcat.TomcatServletWebServerFactory;
+import org.springframework.boot.tomcat.servlet.TomcatServletWebServerFactory;
 import org.springframework.boot.web.server.WebServerFactoryCustomizer;
 import org.springframework.context.annotation.*;
 
@@ -46,6 +46,6 @@ class PhoneTls {
         connector.setPort(8443);
         connector.setSecure(true);
         connector.setScheme("https");
-        return factory->factory.addAdditionalTomcatConnectors(connector);
+        return factory->factory.addAdditionalConnectors(connector);
     }
 }

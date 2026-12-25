@@ -1,6 +1,6 @@
 package dev.offlinecbdc;
 
-import com.fasterxml.jackson.databind.ObjectMapper;
+import tools.jackson.databind.ObjectMapper;
 import java.math.BigInteger;
 import java.nio.file.*;
 import java.security.*;

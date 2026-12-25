@@ -2,7 +2,7 @@ param([ValidateRange(1000,100000)][int]$Transfers=100000,[switch]$Recovery)
 $ErrorActionPreference='Stop'
 if($Transfers % 1000 -ne 0){throw 'Select whole batches of 1000'}
 . "$PSScriptRoot/local.ps1"
-$driver=Get-ChildItem "$base/m2/org/postgresql/postgresql" -Recurse -Filter 'postgresql-*.jar' | Select-Object -First 1
+$driver=Get-ChildItem "$base/m2/org/postgresql/postgresql" -Recurse -Filter 'postgresql-42.7.15.jar' | Select-Object -First 1
 if(!$driver){throw 'Build the backend first'}
 $root=(New-Item -ItemType Directory -Path (Join-Path $base ('drill-'+[guid]::NewGuid()))).FullName
 $source=Join-Path $root 'cluster'
