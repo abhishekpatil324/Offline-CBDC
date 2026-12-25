@@ -92,7 +92,7 @@ class PeerControl {
 
     Map<String,String> renew(UUID owner,UUID id,PeerApi.Renew input) {
         ledger.lock(owner);
-        var rows=db.queryForList("select * from peer_devices where id=? and owner=? and not revoked",id,owner);
+        var rows=db.queryForList("select * from peer_devices where id=? and owner=? and not revoked and expires>?",id,owner,now());
         check(!rows.isEmpty(),"DEVICE_DENIED");
         var row=rows.getFirst();
         checkTrust(id);
@@ -135,11 +135,17 @@ class PeerControl {
                 """,now(),grant,owner,device);
             state=rows.isEmpty()?"UNKNOWN":(String)rows.getFirst().get("state");
         }
-        boolean revoked=Boolean.TRUE.equals(db.queryForObject("""
-            select exists(select from peer_devices d where id=? and owner=? and
-                (revoked or exists(select from peer_quarantine q where q.device=d.id)))
-            """,Boolean.class,device,owner));
-        if(revoked && !Set.of("CLOSED","SETTLED").contains(state)) state="REVOKED";
+        // A terminal result remains recoverable after retirement. A new clock anchor or
+        // confirmation of spending power requires a currently trusted, owned device.
+        if(!Set.of("CLOSED","SETTLED").contains(state)) {
+            var devices=db.queryForList("""
+                select revoked or expires<=? or exists(select from peer_quarantine q where q.device=d.id) disabled
+                from peer_devices d where id=? and owner=?
+                """,now(),device,owner);
+            if(devices.isEmpty()) state="UNKNOWN";
+            else if((boolean)devices.getFirst().get("disabled")) state="REVOKED";
+            else checkTrust(device);
+        }
         long t=now();
         return Map.of("time",t,"status",state,"proof",issuer.sign(
             dev.offlinecbdc.protocol.PeerProof.checkpoint(device,nonce,t,grant,state)));

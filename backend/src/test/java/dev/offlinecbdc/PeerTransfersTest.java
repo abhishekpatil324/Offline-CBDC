@@ -69,7 +69,9 @@ class PeerTransfersTest {
         assertEquals(grant,service.hold(payer.user,hold).get("grant"));
     }
     PeerApi.Bundle exchange(Phone to,long amount) throws Exception {
-        UUID purchase=UUID.randomUUID();
+        return exchange(to,amount,UUID.randomUUID());
+    }
+    PeerApi.Bundle exchange(Phone to,long amount,UUID purchase) throws Exception {
         String r=signed(to.keys,requestBody(purchase,amount,time(),to.certificate));
         String p=signed(payer.keys,paymentBody(r,time(),payer.certificate,grant));
         String a=signed(to.keys,receiptBody(p,time()));
@@ -188,10 +190,12 @@ class PeerTransfersTest {
         // Seed a historical reservation with an authentic expired grant. Never edit posted rows.
         UUID ref=UUID.randomUUID();
         long exp=time()-3700;
-        var journal=simulation.post(payer.user,"PEER_HOLD",ref,"AVAILABLE","RESERVED",1000);
-        var token=issuer.sign(grantBody(ref,payer.device,1000,exp-DAY,exp));
-        db.update("insert into peer_grants(id,owner,device,paise,expires,token,journal) values(?,?,?,?,?,?,?)",
-            ref,payer.user,payer.device,1000,exp,token,journal);
+        new org.springframework.transaction.support.TransactionTemplate(manager).executeWithoutResult(tx->{
+            var journal=simulation.post(payer.user,"PEER_HOLD",ref,"AVAILABLE","RESERVED",1000);
+            var token=issuer.sign(grantBody(ref,payer.device,1000,exp-DAY,exp));
+            db.update("insert into peer_grants(id,owner,device,paise,expires,token,journal) values(?,?,?,?,?,?,?)",
+                ref,payer.user,payer.device,1000,exp,token,journal);
+        });
         assertEquals("RISK_HOLD",control.policy(payer.user).reason());
         assertThrows(IllegalArgumentException.class,()->control.close(receiver.user,ref));
         control.dispute(payer.user,ref);
@@ -227,6 +231,7 @@ class PeerTransfersTest {
         assertEquals(409,send("sync",other.user,second).statusCode());
         assertEquals(409,send("sync",payer.user,second).statusCode());
         assertEquals("RISK_HOLD",control.policy(payer.user).reason());
+        assertEquals("STANDARD",control.policy(other.user).reason());
         assertEquals(1,db.queryForObject("select count(*) from peer_events where owner=? and kind='GRANT_ALREADY_SPENT'",Integer.class,payer.user));
     }
 
@@ -320,11 +325,93 @@ class PeerTransfersTest {
         assertEquals(service.status(payer.user,first.purchase()),service.settle(receiver.user,first));
     }
 
-    @Test void clonedGrantRaceAcrossTwoRecipients() throws Exception {
+    @Test void changedAmountForSamePurchaseQuarantinesOnlyAfterVerifiedConflict() throws Exception {
+        var first=exchange(receiver,7000);
+        var posted=service.settle(payer.user,first);
+        var other=exchange(receiver,8000,first.purchase());
+        var invalid=new PeerApi.Bundle(other.purchase(),other.request(),other.payment(),first.receipt());
+        assertEquals(409,send("sync",receiver.user,invalid).statusCode());
+        assertEquals("NOT_PARTICIPANT",assertThrows(IllegalArgumentException.class,
+            ()->service.settle(UUID.randomUUID(),other)).getMessage());
+        var resigned=new PeerApi.Bundle(first.purchase(),first.request(),first.payment(),
+            signed(receiver.keys,receiptBody(first.payment(),time())));
+        var mismatch=send("sync",payer.user,resigned);
+        assertEquals(409,mismatch.statusCode());
+        assertEquals("CONFLICTING_EVIDENCE",json.readTree(mismatch.body()).path("error").asString());
+        assertEquals("STANDARD",control.policy(payer.user).reason());
+        assertEquals("CLOCK",control.checkpoint(payer.user,payer.device,UUID.randomUUID(),null).get("status"));
+        var conflict=send("sync",receiver.user,other);
+        assertEquals(409,conflict.statusCode());
+        assertEquals("GRANT_ALREADY_SPENT",json.readTree(conflict.body()).path("error").asString());
+        assertEquals("REVOKED",control.checkpoint(payer.user,payer.device,UUID.randomUUID(),null).get("status"));
+        assertEquals("SETTLED",control.checkpoint(payer.user,payer.device,UUID.randomUUID(),hold.id()).get("status"));
+        assertEquals("STANDARD",control.policy(receiver.user).reason());
+        assertEquals("RISK_HOLD",control.policy(payer.user).reason());
+        assertEquals(posted,service.settle(receiver.user,first));
+        assertEquals(493000,balance(payer,"AVAILABLE"));
+        assertEquals(507000,balance(receiver,"AVAILABLE"));
+    }
+
+    @Test void staleHoldCannotBeReissuedAndClockRequiresAnActiveOwnedDevice() throws Exception {
+        var nonce=UUID.randomUUID();
+        assertEquals("UNKNOWN",control.checkpoint(receiver.user,payer.device,nonce,null).get("status"));
+        assertEquals("UNKNOWN",control.checkpoint(payer.user,UUID.randomUUID(),nonce,null).get("status"));
+        var bundle=exchange(receiver,1000);
+        var posted=service.settle(payer.user,bundle);
+        assertEquals("GRANT_INACTIVE",assertThrows(IllegalArgumentException.class,
+            ()->service.hold(payer.user,hold)).getMessage());
+        db.update("update peer_devices set expires=? where id=?",time()-1,payer.device);
+        assertEquals("REVOKED",control.checkpoint(payer.user,payer.device,nonce,null).get("status"));
+        assertEquals("SETTLED",control.checkpoint(payer.user,payer.device,nonce,hold.id()).get("status"));
+        var challenge=(UUID)control.challenge(payer.user,payer.device).get("nonce");
+        var proof=new PeerApi.Renew(challenge,signed(payer.keys,renewal(payer.device,challenge,payer.certificate)));
+        assertEquals("DEVICE_DENIED",assertThrows(IllegalArgumentException.class,
+            ()->control.renew(payer.user,payer.device,proof)).getMessage());
+        assertEquals(posted,service.settle(payer.user,bundle));
+    }
+
+    private void reserveMismatch(Runnable write) {
+        var tx=new org.springframework.transaction.support.TransactionTemplate(manager);
+        var error=assertThrows(DataAccessException.class,()->tx.executeWithoutResult(status->{
+            status.setRollbackOnly();
+            write.run();
+            db.execute("set constraints all immediate");
+        }));
+        assertEquals("23514",((java.sql.SQLException)error.getMostSpecificCause()).getSQLState());
+    }
+    @Test void incompleteJournalsAbortIncludingTheirDeliveryObligations() throws Exception {
+        reserveMismatch(()->simulation.post(payer.user,"PEER_HOLD",UUID.randomUUID(),"AVAILABLE","RESERVED",500));
+        reserveMismatch(()->simulation.post(payer.user,"PEER_CHANGE",hold.id(),"RESERVED","AVAILABLE",500));
+        reserveMismatch(()->simulation.post(payer.user,"SETTLE",UUID.randomUUID(),"RESERVED","MERCHANT",100));
+        reserveMismatch(()->db.update("insert into peer_final(grant_id,outcome,journal) values(?,'SETTLED',?)",
+            hold.id(),UUID.randomUUID()));
+        var b=exchange(receiver,13000);
+        for(long change:new long[]{0,6999,7001}){
+            var journal=UUID.randomUUID();
+            reserveMismatch(()->{
+                db.update("""
+                    insert into peer_postings(id,purchase,grant_id,payer,receiver,receiving_device,held,paise,request,payment,receipt)
+                    values(?,?,?,?,?,?,20000,13000,?,?,?)
+                    """,journal,b.purchase(),hold.id(),payer.user,receiver.user,receiver.device,b.request(),b.payment(),b.receipt());
+                if(change>0)db.update("""
+                    insert into ledger_journals values(?,?,'PEER_CHANGE',?,'RESERVED','AVAILABLE',?)
+                    """,UUID.randomUUID(),payer.user,hold.id(),change);
+            });
+            assertEquals(0,db.queryForObject("select count(*) from peer_outbox where journal=?",Integer.class,journal));
+        }
+        assertEquals(20000,balance(payer,"RESERVED"));
+        assertEquals(500000,balance(receiver,"AVAILABLE"));
+        assertEquals(13000,service.settle(receiver.user,b).paise());
+        assertEquals(487000,balance(payer,"AVAILABLE"));
+        assertEquals(0,balance(payer,"RESERVED"));
+    }
+
+    @org.junit.jupiter.params.ParameterizedTest
+    @org.junit.jupiter.params.provider.ValueSource(booleans={true,false})
+    void clonedGrantRaceAcrossTwoRecipients(boolean samePurchase) throws Exception {
         Phone other=newPhone();
         var left=exchange(receiver,20000);
-        var right=exchange(other,20000);
-        assertNotEquals(left.purchase(),right.purchase());
+        var right=exchange(other,20000,samePurchase?left.purchase():UUID.randomUUID());
         try (var pool=Executors.newFixedThreadPool(6)) {
             var gate=new CyclicBarrier(6);
             var jobs=new ArrayList<Future<UUID>>();
@@ -352,5 +439,9 @@ class PeerTransfersTest {
         assertEquals(480000,balance(payer,"AVAILABLE"));
         assertEquals(0,balance(payer,"RESERVED"));
         assertEquals(1020000,balance(receiver,"AVAILABLE")+balance(other,"AVAILABLE"));
+        assertEquals(1,db.queryForObject("select count(*) from peer_quarantine where device=? and grant_id=?",
+            Integer.class,payer.device,hold.id()));
+        assertEquals(1,db.queryForObject("select count(*) from peer_outbox o join peer_final f using(journal) where grant_id=?",
+            Integer.class,hold.id()));
     }
 }

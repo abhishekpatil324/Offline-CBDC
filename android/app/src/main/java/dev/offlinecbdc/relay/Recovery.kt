@@ -25,6 +25,10 @@ data class ClockAnchor(val epoch:Long=0,val elapsed:Long=0,val boot:Int=-1) {
     }
 }
 object SnapshotGuard {
+    fun checkBootstrap(hasFloor:Boolean,hasStorage:Boolean,hasSigner:Boolean,initializing:Boolean) {
+        // Only resume an interrupted first creation before any signing identity existed.
+        check(!hasFloor && !hasSigner && (!hasStorage || initializing)) { "Missing wallet snapshot" }
+    }
     fun verify(revision:Long,floor:Long) {
         check(revision>=0 && (if(floor<0) revision==0L else revision>=floor && revision-floor<=1)) {
             "Local wallet revision mismatch"

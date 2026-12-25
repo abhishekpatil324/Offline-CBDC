@@ -30,7 +30,7 @@ class PeerWatch {
     boolean frozen(UUID owner) {
         return Boolean.TRUE.equals(db.queryForObject("""
             select exists(select from peer_events e left join peer_reviews r on r.event=e.id
-            where owner=? and e.review and r.event is null and kind in ('GRANT_ALREADY_SPENT','CONFLICTING_EVIDENCE','ATTESTATION_REJECTED'))
+            where owner=? and e.review and r.event is null and kind in ('GRANT_ALREADY_SPENT','ATTESTATION_REJECTED'))
             """,Boolean.class,owner));
     }
 }

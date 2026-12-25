@@ -68,8 +68,18 @@ class PeerClient(private val trustedCertificate:String=BuildConfig.PHONE_TLS_CER
         val done=try {
             reconcile(w.focus(item))
         } catch(e:Rejected) {
-            if(!item.receiver && e.code in setOf("NOT_SETTLED","INVALID_PROOF","EXPIRED_GRANT","GRANT_CLOSED") &&
-                checkpoint(w,item.grantId).status=="CLOSED") {
+            if(item.receiver || e.code !in setOf("NOT_SETTLED","INVALID_PROOF","EXPIRED_GRANT","GRANT_CLOSED")) throw e
+            val status=checkpoint(w,item.grantId).status
+            if(status=="SETTLED") {
+                // Settlement may have won between lookup and checkpoint. Only the original
+                // purchase and matching issuer proof can resolve this item as paid.
+                val reply=try { call("peer/purchases/"+item.id) } catch(missing:Rejected) {
+                    if(missing.code=="NOT_SETTLED") throw Rejected("GRANT_ALREADY_SPENT")
+                    throw missing
+                }
+                return w.applied(item,w.focus(item).posted(reply))
+            }
+            if(status=="CLOSED") {
                 val line="Closed by issuer · "+item.id
                 val removed=if(w.pending && w.purchase==item.id)w.copy(request="",payment="",ack="",receiver=false)
                     else w.copy(queued=w.queued-item)

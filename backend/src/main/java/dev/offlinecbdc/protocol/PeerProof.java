@@ -162,6 +162,11 @@ public final class PeerProof {
         return "P1."+hash(request)+"."+time+"."+certificate+"."+grant;
     }
     public static Payment payment(String request,String wire,PublicKey issuer,long now) {
+        Payment p=parsePayment(request,wire,issuer,now);
+        require(p.request.paise<=PeerLimits.spend(p.grant,Math.max(p.request.issued,p.signed)));
+        return p;
+    }
+    private static Payment parsePayment(String request,String wire,PublicKey issuer,long now) {
         Request r=parseRequest(request,issuer,now);
         String[] f=fields(wire,"P1",17);
         require(hash(request).equals(f[1]));
@@ -186,12 +191,29 @@ public final class PeerProof {
         verify(wire,issuer);
     }
     public static Payment receipt(String request,String payment,String receipt,PublicKey issuer,long now) {
-        Payment p=payment(request,payment,issuer,now);
+        Payment p=parsePayment(request,payment,issuer,now);
+        long accepted=verifyReceipt(p,payment,receipt,now);
+        // Use the latest signed exchange time, never a later network retry time.
+        require(p.request.paise<=PeerLimits.spend(p.grant,Math.max(accepted,Math.max(p.signed,p.request.issued))));
+        return p;
+    }
+    private static long verifyReceipt(Payment p,String payment,String receipt,long now) {
         String[] f=fields(receipt,"A1",4);
         verify(receipt,p.request.receiver.key);
         long time=number(f[2]);
         require(hash(payment).equals(f[1]) && time>=p.signed-60 && time<=now+60 &&
-            time<=p.request.issued+WINDOW && time<p.grant.expires);
-        return p;
+            time>=p.request.issued-60 && time<=p.request.issued+WINDOW && time<p.grant.expires);
+        return time;
+    }
+
+    // A signed, immutable journal may predate today's acceptance policy. Only recover
+    // the original payment and receipt after independently checking issuer confirmation.
+    public static void recoverPosted(String request,String payment,String receipt,PublicKey issuer,
+                                     UUID journal,UUID purchase,long paise,String proof) {
+        confirmPosted(proof,postedBody(journal,purchase,paise,hash(payment),receipt),issuer);
+        long accepted=number(fields(receipt,"A1",4)[2]);
+        Payment p=parsePayment(request,payment,issuer,accepted);
+        verifyReceipt(p,payment,receipt,accepted);
+        require(p.request.purchase.equals(purchase) && p.request.paise==paise);
     }
 }

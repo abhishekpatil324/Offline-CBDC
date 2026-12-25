@@ -20,6 +20,20 @@ The enrolled sender and receiver each control a device key. The receiver cannot 
 |Repeated or lost final notifications|A final-decision trigger creates one outbox entry. A worker claims up to 100 with row locks and skip-locked semantics. The projection and delivery marker commit together. A rollback reopens the work. See `committedDecisionDrainsOnceAndRollbackProducesNoMessage`.|Only local reporting is supported. External systems would need their own idempotent consumer.|
 |Visibility and dependencies|Aggregate metrics omit tokens, identities and evidence. CI uses read-only permissions and pinned actions. The local build runs a dependency audit and Android lint.|Metrics are optional and available to local processes when enabled. A clean dependency scan is limited to its processed packages and available advisories.|
 
+## Settlement and wallet audit
+
+The [audit runs](../research/milestones.md#settlement-and-wallet-audit) exercise these rules with synthetic accounts. One payment can settle for a grant. Two separate offline receivers still cannot consult each other's history, so either one can hold a provisional receipt that will never settle.
+
+|Condition|Required result|
+|---|---|
+|Two valid claims against one grant|After verifying the signatures and participant, compare the purchase, receiver device and amount under the payer lock. If any of these differ, retain the winner and quarantine the payer key. Reusing the purchase ID cannot hide the conflict.|
+|A different receipt for the same payment|Reject replacement evidence. Only an exact replay returns the original result from sync. A receipt mismatch alone cannot freeze either account.|
+|Partial spend|[Deferred PostgreSQL checks](https://www.postgresql.org/docs/17/sql-createtrigger.html) require the exact change, original payer and matching decision before commit. A failed check rolls back the outbox entry too. An independent read-only audit compares each account's reserved balance with its open grants, remaining demo allowances and payments awaiting settlement.|
+|A receipt is missing|Check the original purchase. If its grant settled in the meantime, check that purchase again. Only matching signed evidence resolves it as paid. An absent purchase after a settled checkpoint stops automatic retries and preserves evidence for review.|
+|Device status changes|Fresh spending checks require an owned, active and trusted device. A signed revocation invalidates cached allowances even if the time sample is late. A previously settled or closed grant remains queryable by its owner.|
+|Local records are missing|A surviving signing identity prevents silent wallet creation. An interrupted first initialization may resume before a signing identity exists. Coordinated rollback of all local state remains outside the guarantee.|
+|An exchange spans an age threshold|Both wallets enforce the stricter amount at review. The server compares the signed invoice, payment and receipt times. Delayed sync does not move the acceptance time. Grant expiry and device checks still apply to new settlements.|
+
 ## Rotation and incident recovery
 
 For planned rotation, finish or resolve incoming claims on both devices, settle or close outstanding holds and independently enroll the successor on the same account. Confirm the intended IDs and issuer fingerprint. Get a fresh challenge from `POST /api/peer/devices/{old}/challenge`. Both devices sign the identical ASCII body returned by `PeerProof.rotation(old,next,nonce,issuer)`. Submit the two signed frames as `retire` and `activate` with `successor` and `nonce` to `POST /api/peer/devices/{old}/rotate`. This lab API has no new screen. The signed request may be retried unchanged after a fresh login. The previous device is revoked and its key remains linked to history. The root issuer and TLS keys do not rotate with it.

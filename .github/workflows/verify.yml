@@ -30,7 +30,11 @@ jobs:
           export POSTGRES_PASSWORD="$RELAY_DB_PASSWORD"
           docker compose -p relayverify -f infrastructure/compose.yaml up -d --wait db
           trap 'docker compose -p relayverify -f infrastructure/compose.yaml down -v' EXIT
+          export RELAY_DB_URL='jdbc:postgresql://127.0.0.1:55432/relay'
+          export RELAY_DB_USER=relay
           (cd backend && bash mvnw -B verify)
+          unzip -p backend/target/relay-0.1.0-SNAPSHOT.jar 'BOOT-INF/lib/postgresql-*.jar' > "$RUNNER_TEMP/postgresql.jar"
+          java --class-path "$RUNNER_TEMP/postgresql.jar" scripts/AuditLedger.java
           java --class-path backend/target/classes scripts/PolicyStudy.java
           java -jar backend/target/relay-0.1.0-SNAPSHOT.jar > backend/target/verify.log 2>&1 &
           curl --noproxy '*' --fail --retry 30 --retry-connrefused --retry-delay 2 http://127.0.0.1:8080/api/mode

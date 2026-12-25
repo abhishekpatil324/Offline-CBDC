@@ -36,6 +36,26 @@ public class AuditLedger {
                    or coalesce(r.paise,0)<>case when p.id is null then 0 else g.paise-p.paise end
                    or (r.id is not null and (r.source<>'RESERVED' or r.destination<>'AVAILABLE'))
                 """);
+            long orphaned=count(db,"""
+                select count(*) from ledger_journals j
+                where (j.purpose='PEER_HOLD' and not exists(select from peer_grants g where g.journal=j.id))
+                   or (j.purpose='PEER_CHANGE' and not exists(select from peer_postings p
+                        where p.grant_id=j.reference and p.payer=j.owner))
+                   or (j.purpose='PEER_CLOSE' and not exists(select from peer_final f
+                        where f.grant_id=j.reference and f.journal=j.id and f.outcome='CLOSED'))
+                """);
+            // Reconstruct liabilities independently of the journal totals. A demo payment
+            // consumes authorization at transmission but debits the reserve only on sync.
+            long reserveErrors=count(db,"""
+                select count(*) from (
+                    select owner from (
+                        select owner,delta amount from ledger_entries where bucket='RESERVED'
+                        union all select owner,-paise from peer_open
+                        union all select d.owner,-a.remaining from offline_authorizations a join devices d on d.id=a.device
+                        union all select owner,-paise from payment_intents where state in ('TRANSMITTED','UNCERTAIN','ACKNOWLEDGED')
+                    ) flows group by owner having sum(amount)<>0
+                ) mismatched
+                """);
             long wrongOwner=count(db,"""
                 select count(*) from peer_postings p where
                 not exists(select 1 from ledger_entries e where e.journal=p.id and e.owner=p.payer
@@ -44,10 +64,11 @@ public class AuditLedger {
                     and e.bucket='AVAILABLE' and e.delta=p.paise)
                 """);
             long terminalErrors=count(db,"""
-                select count(*) from peer_final f join peer_grants g on g.id=f.grant_id
+                select count(*) from peer_grants g left join peer_final f on f.grant_id=g.id
                 left join peer_postings p on p.grant_id=g.id
                 left join ledger_journals j on j.owner=g.owner and j.reference=g.id and j.purpose='PEER_CLOSE'
-                where (f.outcome='SETTLED' and (p.id is distinct from f.journal or j.id is not null))
+                where (f.outcome is null and (p.id is not null or j.id is not null))
+                   or (f.outcome='SETTLED' and (p.id is distinct from f.journal or j.id is not null))
                    or (f.outcome='CLOSED' and (j.id is distinct from f.journal or p.id is not null or j.paise<>g.paise))
                 """);
             long crossMode=count(db,"""
@@ -67,7 +88,8 @@ public class AuditLedger {
             System.out.printf("Journals %d, peer transfers %d, unbalanced %d, negative balances %d, "+
                 "incorrect hold releases %d, incorrect counterparties %d, terminal errors %d, cross-mode accounts %d%n",
                 journals,posts,unbalanced,negative,invalidHolds,wrongOwner,terminalErrors,crossMode);
-            if(unbalanced+negative+invalidHolds+wrongOwner+terminalErrors+crossMode+brokenSeals+badDelivery!=0)
+            System.out.printf("Orphaned peer journals %d, accounts with unmatched reserves %d%n",orphaned,reserveErrors);
+            if(unbalanced+negative+invalidHolds+wrongOwner+terminalErrors+crossMode+brokenSeals+badDelivery+orphaned+reserveErrors!=0)
                 throw new IllegalStateException("Ledger audit failed");
         }
     }

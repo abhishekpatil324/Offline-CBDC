@@ -27,8 +27,7 @@ assert.equal((await sender.request('state')).policy.limit,0)
 
 // No HTTP between the first invoice and the last receipt. Copy state at each handoff.
 const restart=value=>JSON.parse(JSON.stringify(value))
-function exchange(to,grant,paise){
-  const purchase=randomUUID()
+function exchange(to,grant,paise,purchase=randomUUID()){
   const request=restart(to.signed('R1',purchase,paise,epoch(),to.certificate))
   const payment=restart(sender.signed('P1',hash(request),epoch(),sender.certificate,grant))
   const receipt=restart(to.signed('A1',hash(payment),epoch()))
@@ -36,6 +35,8 @@ function exchange(to,grant,paise){
 }
 const queue=[exchange(receiver,grants[0],32000),exchange(receiver,grants[1],15075),exchange(receiver,grants[2],5000)]
 const disputed=exchange(alternate,grants[0],12000)
+const reusedId=exchange(alternate,grants[0],32000,queue[0].purchase)
+const resigned={...queue[0],receipt:receiver.signed('A1',hash(queue[0].payment),epoch())}
 
 const before=await sender.request('state')
 assert.equal(before.reserved,85000)
@@ -53,7 +54,12 @@ for(const p of [...queue].reverse()){
   journal.add(id)
 }
 assert.equal(journal.size,3)
-assert.equal((await sender.request('sync',disputed,409)).error,'GRANT_ALREADY_SPENT')
+assert.equal((await sender.request('sync',resigned,409)).error,'CONFLICTING_EVIDENCE')
+assert.ok((await sender.request('state')).policy.limit>0)
+assert.equal((await sender.request('sync',reusedId,409)).error,'GRANT_ALREADY_SPENT')
+assert.equal((await alternate.request('sync',disputed,409)).error,'GRANT_ALREADY_SPENT')
+assert.equal((await alternate.request('state')).policy.reason,'STANDARD')
+assert.equal((await alternate.request('purchases/'+reusedId.purchase,undefined,409)).error,'NOT_SETTLED')
 assert.equal((await sender.request('state')).policy.reason,'RISK_HOLD')
 assert.equal((await alternate.request('state')).available,500000)
 
@@ -79,7 +85,7 @@ assert.equal(b.available,552075)
 assert.equal(a.transfers.length,3)
 assert.equal(b.transfers.length,3)
 assert.equal(a.available+b.available,1000000)
-console.log('Three signed transfers, three recovered receipts, one conflict blocked, zero duplicate debits.')
+console.log('Three signed transfers, three recovered receipts, two conflicts blocked, zero duplicate debits.')
 console.log('Replays',latency.length,'workers 12, seconds',seconds.toFixed(2),'p50 ms',latency[499].toFixed(1),
   'p95 ms',latency[949].toFixed(1),'responses/s',(latency.length/seconds).toFixed(1))
 await Promise.all([sender.logout(),receiver.logout(),alternate.logout()])

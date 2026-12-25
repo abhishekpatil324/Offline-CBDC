@@ -100,3 +100,9 @@ All 30 backend tests, 16 Android wallet tests, six web unit tests and two browse
 ## Follow-up dependency hardening
 
 The [JVM scan and upgrade](docs/research/milestones.md#security-update-and-regression-checks) moved the backend to Spring Boot 4.2.1 and updated the PostgreSQL tools. The API rejects duplicate amounts, fractional paise and trailing JSON before a reservation can be posted. Maven verification passed 31 tests. The updated public dependency check returned no matches across 217 Java and Android coordinates at test time. This is an advisory check, with the hardware and external payment limitations unchanged.
+
+## Settlement and wallet audit
+
+The [engineering audit](docs/research/milestones.md#settlement-and-wallet-audit) covers competing signed payments, stale allowances, rollback indicators, incorrect change and lost receipts. PostgreSQL now checks reserve journals at commit. The payer key is quarantined on a verified competing spend even when the purchase ID is repeated. A fresh signature on the same intent alone cannot trigger quarantine. The read-only ledger audit also runs in CI.
+
+Local verification passed 35 backend tests, 19 wallet tests, six web unit tests, two browser scenarios and all 16 stages on two emulators. The 1,000 replay requests produced zero duplicate debits. The final audit found no discrepancies across 1,149 cumulative journals. The [remaining risks](docs/security/assessment.md#settlement-and-wallet-audit) include provisional acceptance by separate receivers and complete local rollback. Physical phone testing, hardware assurance and independent review remain outstanding. The system uses simulated funds only.

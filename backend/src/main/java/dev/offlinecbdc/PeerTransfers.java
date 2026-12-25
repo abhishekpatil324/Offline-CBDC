@@ -70,12 +70,14 @@ class PeerTransfers {
         check(!device.isEmpty(),"DEVICE_DENIED");
         control.checkTrust(request.device());
         reserve(request.proof(),request.id(),request.device(),request.paise(),key((String)device.get("public_key")));
+        control.checkIssuance(request.device());
         var prior=one("select * from peer_grants where id=?",request.id());
         if (!prior.isEmpty()) {
             check(request.device().equals(prior.get("device")) && prior.get("paise").equals(request.paise()),"KEY_REUSED");
+            check((long)prior.get("expires")>time &&
+                one("select journal from peer_final where grant_id=?",request.id()).isEmpty(),"GRANT_INACTIVE");
             return Map.of("grant",(String)prior.get("token"));
         }
-        control.checkIssuance(request.device());
         check(request.paise()>0 && request.paise()<=CAP && ledger.balance(owner,"RESERVED")+request.paise()<=200000,"RESERVE_CAP");
         var risk=control.policy(owner);
         check(request.paise()<=risk.limit(),risk.reason());
@@ -121,7 +123,7 @@ class PeerTransfers {
     Posted settle(UUID caller,PeerApi.Bundle b) {
         long started=System.nanoTime();
         var posted=find(caller,b.purchase());
-        if (!posted.isEmpty()) return replay(posted,b);
+        if (exact(posted,b)) return result(posted);
         Payment p=receipt(b.request(),b.payment(),b.receipt(),issuer.key(),now());
         var request=p.request();
         check(b.purchase().equals(request.purchase()),"WRONG_PURCHASE");
@@ -131,7 +133,7 @@ class PeerTransfers {
         // Both owners are locked in global order, including when the receiver reconnects first.
         db.queryForList("select id from users where id in (?,?) order by id for update",sender,recipient);
         posted=find(caller,b.purchase());
-        if (!posted.isEmpty()) return replay(posted,b);
+        if (exact(posted,b)) return result(posted);
         var grant=one("select * from peer_grants where id=? and owner=? and device=? for update",
             p.grant().id(),sender,p.sender().id());
         check(!grant.isEmpty() && grant.get("paise").equals(p.grant().limit()) &&
@@ -142,13 +144,20 @@ class PeerTransfers {
         control.checkTrust(request.receiver().id());
         check(one("select journal from peer_final where grant_id=? and outcome='CLOSED'",p.grant().id()).isEmpty(),"GRANT_CLOSED");
         check((long)grant.get("expires")>now(),"EXPIRED_GRANT");
-        if(!one("select id from peer_postings where grant_id=?",p.grant().id()).isEmpty()) {
-            // Notify the payer even when the other receiver is the first to report the conflict.
+        var winner=one("select purchase,receiving_device,paise from peer_postings where grant_id=?",p.grant().id());
+        if(!winner.isEmpty()) {
+            // Signature bytes can differ for the same intent. Never substitute a new receipt
+            // for the committed one, or attribute a receiver's retry to a double spend.
+            boolean sameIntent=b.purchase().equals(winner.get("purchase"))
+                && request.receiver().id().equals(winner.get("receiving_device"))
+                && winner.get("paise").equals(request.paise());
+            check(!sameIntent,"CONFLICTING_EVIDENCE");
             db.update("insert into peer_quarantine(device,grant_id) values(?,?) on conflict do nothing",
                 p.sender().id(),p.grant().id());
             watch.denied(sender,b.purchase(),"GRANT_ALREADY_SPENT");
             throw new ConfirmedConflict();
         }
+        check(posted.isEmpty(),"CONFLICTING_EVIDENCE");
         check(ledger.balance(sender,"RESERVED")>=p.grant().limit(),"MISSING_RESERVE");
         LabTelemetry.link(db);
         UUID journal=UUID.randomUUID();
@@ -165,10 +174,9 @@ class PeerTransfers {
         return new Posted(journal,request.purchase(),request.paise(),b.receipt(),PeerProof.hash(b.payment()));
     }
 
-    private Posted replay(Map<String,Object> prior,PeerApi.Bundle b) {
-        check(b.request().equals(prior.get("request")) && b.payment().equals(prior.get("payment")) &&
-            b.receipt().equals(prior.get("receipt")),"CONFLICTING_EVIDENCE");
-        return result(prior);
+    private boolean exact(Map<String,Object> prior,PeerApi.Bundle b) {
+        return b.request().equals(prior.get("request")) && b.payment().equals(prior.get("payment"))
+            && b.receipt().equals(prior.get("receipt"));
     }
 
     void revoke(UUID owner,UUID device) {

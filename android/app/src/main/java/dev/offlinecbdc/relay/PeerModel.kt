@@ -147,24 +147,25 @@ class PeerModel(app:Application):AndroidViewModel(app) {
             return
         }
         val start=ticks()
-        val stamp=withContext(Dispatchers.IO){client.checkpoint(w)}
-        if(ticks()-start>15 || kotlin.math.abs(stamp.time-now())>60)throw ClockRejected()
-        require(stamp.status=="CLOCK" || stamp.status=="REVOKED")
-        val anchor=ClockAnchor(stamp.time,ticks(),boot())
-        // Persist revocation before fetching optional details.
-        val revoked=w.revoked || stamp.status=="REVOKED"
-        val retained=if(revoked && w.hold.isNotEmpty())(listOf(w.hold)+w.archived).take(50) else w.archived
-        // Invalidate the old anchor until every cached grant has been checked. A partial
-        // refresh must never re-enable a stale grant after a restart or rollback.
-        save(w.copy(clock=ClockAnchor(),revoked=revoked,hold=if(revoked)"" else w.hold,archived=retained))
+        val stamp=try {
+            withContext(Dispatchers.IO){client.checkpoint(w)}
+        } catch(e:Rejected) {
+            if(e.code=="ATTESTATION_REJECTED") save(w.copy(clock=ClockAnchor()))
+            throw e
+        }
+        val received=ticks()
+        save(w.beginRefresh(stamp))
         w=state!!
+        if(received-start>15 || kotlin.math.abs(stamp.time-now())>60)throw ClockRejected()
+        require(stamp.status=="CLOCK" || stamp.status=="REVOKED")
+        val anchor=ClockAnchor(stamp.time,received,boot())
         val valid=mutableListOf<String>()
         for(token in w.grants) {
-            val status=withContext(Dispatchers.IO){client.checkpoint(w,token.split('.')[1])}.status
-            when(status) {
+            val response=withContext(Dispatchers.IO){client.checkpoint(w,token.split('.')[1])}
+            when(response.status) {
                 "OPEN" -> valid.add(token)
                 "REVOKED" -> {
-                    save(w.withGrants(emptyList()).copy(revoked=true))
+                    save(w.beginRefresh(response))
                     return
                 }
                 "EXPIRED","SETTLED","CLOSED" -> Unit
@@ -230,18 +231,30 @@ class PeerModel(app:Application):AndroidViewModel(app) {
             api("peer/holds",JSONObject().put("id",id).put("paise",size)
                 .put("device",w.device.toString()).put("proof",w.hold)).getString("grant")
         } catch(e:Rejected) {
-            if(e.code=="KEY_QUARANTINED")refreshTrust()
-            if(e.code in setOf("VELOCITY_LIMIT","RISK_HOLD","REDUCED_LIMIT","OUTSTANDING_GRANT","DEVICE_DENIED","INSUFFICIENT_FUNDS") &&
-                withContext(Dispatchers.IO){client.checkpoint(w,id)}.status=="UNKNOWN") save(w.copy(hold=""))
-            throw e
+            if(e.code!="GRANT_INACTIVE") {
+                when(e.code) {
+                    "KEY_QUARANTINED","DEVICE_DENIED","ATTESTATION_REJECTED" -> {
+                        save(w.copy(clock=ClockAnchor()))
+                        refreshTrust()
+                    }
+                    "VELOCITY_LIMIT","RISK_HOLD","REDUCED_LIMIT","OUTSTANDING_GRANT","RESERVE_CAP","INSUFFICIENT_FUNDS" ->
+                        if(withContext(Dispatchers.IO){client.checkpoint(w,id)}.status=="UNKNOWN") save(w.copy(hold=""))
+                }
+                throw e
+            }
+            null
         }
-        val status=withContext(Dispatchers.IO){client.checkpoint(w,id)}.status
-        if(status in setOf("EXPIRED","CLOSED","SETTLED")) {
+        val response=withContext(Dispatchers.IO){client.checkpoint(w,id)}
+        if(response.status=="REVOKED") {
+            save(w.beginRefresh(response))
+            return@run
+        }
+        if(response.status in setOf("EXPIRED","CLOSED","SETTLED")) {
             save(w.copy(hold=""))
             refreshTrust()
             return@run
         }
-        require(status=="OPEN")
+        require(response.status=="OPEN" && token!=null)
         val authorization=Proof.grant(token,w.root,trusted())
         require(authorization.device()==w.device && authorization.id().toString()==id && authorization.limit()==size)
         save(w.withGrants(w.grants+token).copy(hold=""))

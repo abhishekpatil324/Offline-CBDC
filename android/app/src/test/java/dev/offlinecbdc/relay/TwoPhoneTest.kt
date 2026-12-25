@@ -56,6 +56,9 @@ class TwoPhoneTest {
         val acceptedA=a.accept(sentA.payment,now,signer(receiver))
         val saved=reboot(sentA.park())
         assertThrows(IllegalArgumentException::class.java){saved.pay(a.request,now,signer(sender))}
+        val restoredSmallOnly=reboot(saved.withGrants(listOf(small)))
+        val another=acceptedA.park().receive(1000,now,signer(receiver))
+        assertThrows(IllegalArgumentException::class.java){restoredSmallOnly.reviewRequest(another.request,now)}
         val b=acceptedA.park().receive(31000,now,signer(receiver))
         val sentB=saved.pay(b.request,now,signer(sender))
         val acceptedB=b.accept(sentB.payment,now,signer(receiver))
@@ -99,6 +102,62 @@ class TwoPhoneTest {
         val one=shop.receive(10000,now+72000,signer(receiver))
         assertTrue(payer.pay(one.request,now+72000,signer(sender)).pending)
         assertThrows(IllegalArgumentException::class.java){payer.copy(revoked=true).pay(one.request,now+72000,signer(sender))}
+    }
+
+    @Test fun signedRevocationSurvivesInterruptedRefreshWithoutDestroyingPendingEvidence() {
+        val request=shop.receive(500,now,signer(receiver))
+        val pending=payer.pay(request.request,now,signer(sender)).park()
+        val hold=Proof.sign(Proof.reserveBody(UUID.randomUUID(),payer.device,1000),signer(sender))
+        val open=issued(Proof.grantBody(UUID.randomUUID(),payer.device,10000,now,now+86400))
+        val ready=pending.copy(hold=hold,grant=open,clock=ClockAnchor(now,1,1))
+        val blocked=reboot(ready.beginRefresh(Checkpoint(now-90,"REVOKED")))
+        assertTrue(blocked.revoked)
+        assertTrue(blocked.grants.isEmpty())
+        assertEquals(listOf(hold),blocked.archived)
+        assertEquals(pending.queued,blocked.queued)
+        assertThrows(ClockRejected::class.java){blocked.clock.checked(now,1,1)}
+        assertTrue(blocked.beginRefresh(Checkpoint(now,"CLOCK")).revoked)
+        assertEquals(ClockAnchor(),ready.beginRefresh(Checkpoint(now,"UNKNOWN")).clock)
+    }
+
+    @Test fun missingSnapshotCannotResetAnExistingSigningIdentity() {
+        SnapshotGuard.checkBootstrap(false,false,false,false)
+        SnapshotGuard.checkBootstrap(false,true,false,true)
+        for(initializing in listOf(true,false)) {
+            assertThrows(IllegalStateException::class.java){SnapshotGuard.checkBootstrap(false,true,true,initializing)}
+            assertThrows(IllegalStateException::class.java){SnapshotGuard.checkBootstrap(true,false,false,initializing)}
+            assertThrows(IllegalStateException::class.java){SnapshotGuard.checkBootstrap(false,false,true,initializing)}
+        }
+        assertThrows(IllegalStateException::class.java){SnapshotGuard.checkBootstrap(false,true,false,false)}
+    }
+
+    @Test fun stricterLimitAppliesAcrossClockSkewButLateSyncKeepsSignedAcceptanceTime() {
+        for((age,amount) in listOf(43200L to 25001L,72000L to 10001L)) {
+            val edge=now+age
+            val ahead=shop.receive(amount,edge,signer(receiver))
+            assertThrows(IllegalArgumentException::class.java){ payer.reviewRequest(ahead.request,edge-1) }
+            val skewed=Proof.sign(Proof.paymentBody(ahead.request,edge-1,payer.cert,payer.grant),signer(sender))
+            assertThrows(IllegalArgumentException::class.java){ Proof.payment(ahead.request,skewed,shop.root,edge) }
+
+            val invoice=shop.receive(amount,edge-2,signer(receiver))
+            val sent=payer.pay(invoice.request,edge-1,signer(sender))
+            assertThrows(IllegalArgumentException::class.java){invoice.reviewPayment(sent.payment,edge)}
+            val late=Proof.sign(Proof.receiptBody(sent.payment,edge),signer(receiver))
+            assertThrows(IllegalArgumentException::class.java){
+                Proof.receipt(invoice.request,sent.payment,late,shop.root,edge+1)
+            }
+            val onTime=invoice.accept(sent.payment,edge-1,signer(receiver))
+            assertEquals(amount,Proof.receipt(invoice.request,sent.payment,onTime.ack,shop.root,edge+900).request().paise())
+
+            // A historical journal is recoverable only with its signed issuer confirmation.
+            val purchase=UUID.fromString(sent.purchase)
+            val journal=UUID.randomUUID()
+            val confirmation=issued(Proof.postedBody(journal,purchase,amount,Proof.hash(sent.payment),late))
+            Proof.recoverPosted(sent.request,sent.payment,late,shop.root,journal,purchase,amount,confirmation)
+            assertThrows(IllegalArgumentException::class.java){
+                Proof.recoverPosted(sent.request,sent.payment,late,shop.root,journal,purchase,amount+1,confirmation)
+            }
+        }
     }
 
     @Test fun credentialApprovalIsSingleUseAndBindsTheReview() {
@@ -281,8 +340,24 @@ class TwoPhoneTest {
         assertEquals("NOT_SETTLED",assertThrows(Rejected::class.java){ a.reconcile(sent) }.code)
         assertEquals(50000L,a.call("peer/state").getLong("reserved"))
         assertEquals("OPEN",a.checkpoint(one,id.toString()).status)
+        val restored=one.copy(grant=grant)
+        val otherRequest=two.receive(7000,clock,signer(receiver))
+        val competing=reboot(restored.pay(otherRequest.request,clock,signer(sender)).park())
+        val unresolved=competing.queued.single()
+        assertEquals("NOT_SETTLED",assertThrows(Rejected::class.java){a.reconcileStored(competing,unresolved)}.code)
         val first=b.reconcileStored(reboot(accepted.park()),accepted.active)
         assertEquals("SETTLED",a.checkpoint(one,id.toString()).status)
+        val collision=assertThrows(Rejected::class.java){a.reconcileStored(competing,unresolved)}
+        assertEquals("GRANT_ALREADY_SPENT",collision.code)
+        val schedule=SyncSchedule()
+        schedule.failed(collision)
+        assertNull(schedule.delayMs)
+        assertEquals(unresolved,reboot(competing).queued.single())
+        assertFalse(unresolved.id in competing.spent)
+        assertEquals("GRANT_INACTIVE",assertThrows(Rejected::class.java){
+            a.call("peer/holds",JSONObject().put("id",id.toString()).put("device",one.device.toString())
+                .put("paise",50000).put("proof",proof))
+        }.code)
         // Retry a saved bundle after losing the first server response. No additional posting.
         assertEquals(first.last,b.reconcile(reboot(accepted)).last)
         assertEquals(first.last,a.reconcile(recovered).last)

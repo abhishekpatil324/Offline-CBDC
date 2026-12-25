@@ -17,7 +17,7 @@ class Vault(context: Context) {
     private val storage="relay.peer.storage.v1"
     private val guard=context.getSharedPreferences("peer-revision",Context.MODE_PRIVATE)
     private fun advance(version:Long) {
-        check(guard.edit().putLong("floor",version).commit()) { "Could not checkpoint wallet" }
+        check(guard.edit().putLong("floor",version).remove("initializing").commit()) { "Could not checkpoint wallet" }
     }
 
     private fun initialize() {
@@ -53,8 +53,13 @@ class Vault(context: Context) {
     private fun encrypt(state:PhoneState)=SnapshotCipher.encrypt(keys.getKey(storage,null),state)
     fun load():PhoneState {
         val row=store.records().read()
+        if (row==null || !guard.contains("floor")) {
+            val signed=keys.aliases().asSequence().any { it.startsWith("relay.peer.") && it!=storage }
+            SnapshotGuard.checkBootstrap(guard.contains("floor"),keys.containsAlias(storage),signed,
+                guard.getBoolean("initializing",false))
+        }
         if (row==null) {
-            check(!guard.contains("floor"))
+            check(guard.edit().putBoolean("initializing",true).commit())
             initialize()
             val first=PhoneState()
             store.records().initialize(PhoneStore.Snapshot(1,first.version,encrypt(first)))

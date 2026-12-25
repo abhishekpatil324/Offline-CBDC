@@ -32,7 +32,11 @@ class PeerApi {
     }
     private <T> T observe(UUID owner,UUID ref,java.util.function.Supplier<T> action) {
         try {return action.get();}
-        catch(IllegalArgumentException ex){ watch.denied(owner,ref,ex.getMessage()); throw ex; }
+        catch(IllegalArgumentException ex){
+            // The settlement transaction already attributed a confirmed conflict to the payer.
+            if(!"GRANT_ALREADY_SPENT".equals(ex.getMessage())) watch.denied(owner,ref,ex.getMessage());
+            throw ex;
+        }
     }
     record Hold(@NotNull UUID id,@NotNull UUID device,@Min(1) @Max(50000) long paise,@NotBlank @Size(max=512) String proof) {}
     record Bundle(@NotNull UUID purchase,@NotBlank @Size(max=650) String request,

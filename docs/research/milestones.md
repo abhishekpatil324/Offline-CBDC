@@ -2,6 +2,42 @@
 
 All measurements here use synthetic accounts and loopback services on one Windows workstation. The two Android guests execute the app in Android 12. The Node clients, database fixtures and finite model run separately. Each experiment has a different workload.
 
+## Settlement and wallet audit
+
+These checks ran on Windows with Java 21, PostgreSQL 17 and disposable simulation users. The verification database used an empty PostgreSQL cluster bound to 127.0.0.1. The signed loopback API also upgraded an existing lab database from version 7 to version 8. Before migration, the read-only auditor found no exceptions in 858 journals and 181 peer transfers.
+
+|Check|Observed result|
+|---|---|
+|Backend|35 tests passed in Maven verification. Six concurrent submissions raced for one grant in each of two cases, one with the same purchase ID and one with different IDs. In each case, three submissions recovered a single journal, three competing submissions failed and the database retained one reporting obligation.|
+|Commit checks|PostgreSQL rejected unpaired holds, unsupported releases, a decision without a posting and missing or incorrect change. Tests forced deferred checks before rolling back synthetic data, including discrepancies of one paise in either direction. The original grant remained available for its valid settlement.|
+|Signed API|Three original purchases recovered. Two competing claims were rejected. One changed receipt was rejected without freezing the payer. The 1,000 retries across 12 workers produced zero extra debits in 5.40 s, with p50 38.4 ms and p95 113.1 ms.|
+|Fresh payments|120 unique journals in 2.007 s across 10 pairs. Sync p50 was 75.43 ms and p95 was 169.28 ms. All 20 accounts balanced with zero held funds.|
+|Recovery drill|1,000 synthetic postings survived an immediate shutdown and cold restore. The interrupted write was absent. The named recovery point held 1,001 postings. The standby held 1,002 both before and after promotion.|
+|Wallet|19 JVM tests passed including the opt-in loopback exchange. Tests covered clock skew across both spending limits, delayed revocation, missing wallet data, a stale queued grant and a competing purchase with no receipt. Both debug APKs built. Lint reported zero errors and five resource or Kotlin style warnings. The vault reads the result of synchronous preference writes.|
+|Two Android 12 emulators|All 16 stages passed, including rejection of an altered amount, cancellation, process restarts and recovery of a missing receipt. Both wallets reported the same two journals and final simulated balances of ₹4,539 and ₹5,461. The host carried QR images over ADB with guest networking and API mappings disabled during the exchange. No physical camera, Bluetooth or hardware assurance was tested.|
+|Final ledger check|1,149 cumulative journals including 307 peer transfers. Zero unbalanced journals, negative balances, incorrect releases, wrong counterparties, orphaned peer journals, unmatched reserves, terminal errors, cross-mode accounts, broken seals, inconsistent deliveries or pending deliveries.|
+|Regression checks|25 documented API routes, unauthorized Operations access rejected, six web unit tests and two browser scenarios passed. OSV returned no matches for 217 resolved JVM packages at check time.|
+|Bounded model|108 states, 510 transitions and 56 reservation scenarios. The deliberately weakened model produced competing winners as expected.|
+
+The local timings include other work on the host. The replay loop measures repeated decisions. The fresh loop includes signing and reservations. Neither predicts processing capacity on a bank network. PostgreSQL recovery runs on one machine. The policy model covers only the enumerated states.
+
+### Reproducing the audit
+
+From `backend`, load the local environment, point `RELAY_DB_URL`, `RELAY_DB_USER` and `RELAY_DB_PASSWORD` at a disposable loopback cluster and run `mvn.cmd -o "-Dmaven.repo.local=$PWD/../.tools/m2" -B verify`. CI runs the read-only audit immediately after verification. Use the [lab setup](../architecture/phone-transfers.md) for the signed API. Use the [Android commands](#security-and-android) below with the API running. From the repository root, run the following checks and the [read-only ledger audit](#fresh-requests-repeated-requests-and-accounting).
+
+```powershell
+. ./scripts/local.ps1
+node.exe scripts/check-api.mjs
+node.exe scripts/exchange-drill.mjs
+node.exe scripts/fresh-payments.mjs
+./scripts/ledger-drill.ps1 -Transfers 1000 -Recovery
+java.exe --class-path backend/target/classes scripts/PolicyStudy.java
+./scripts/scan-jvm.ps1
+npm.cmd test
+$env:RELAY_PEER_LAB='true'
+npm.cmd run e2e -- peer.spec.ts console.spec.ts
+```
+
 ## Security and Android
 
 Use Java 21, PostgreSQL 17 and the [lab setup guide](../architecture/phone-transfers.md). Run the backend verification against a disposable loopback PostgreSQL database before starting the signed simulation API. The default local settings are loaded by `scripts/local.ps1`. In a separate shell with the server running, use the commands below.
