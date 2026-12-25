@@ -48,22 +48,32 @@ class Accounts {
     }
 
     Map<String,String> register(Api.Credentials c) {
+        return session(create(c));
+    }
+    UUID create(Api.Credentials c) {
         UUID owner=UUID.randomUUID();
         db.update("insert into users(id,mode,username,password_hash) values(?,?,?,?)",
             owner,mode,c.username(),passwords.encode(c.password()));
         simulation.ifPresent(sim -> sim.initialize(owner));
-        return session(owner);
+        return owner;
     }
 
     Map<String,String> login(Api.Credentials c) {
-        var users=db.queryForList("select id,password_hash from users where mode=? and username=?",mode,c.username());
-        String hash=users.isEmpty()?dummyHash:(String)users.getFirst().get("password_hash");
-        if (!passwords.matches(c.password(),hash) || users.isEmpty())
-            throw new IllegalArgumentException("BAD_LOGIN");
-        return session((UUID)users.getFirst().get("id"));
+        var users=db.queryForList("""
+            select id,password_hash from users where mode=? and username=?
+            and not exists(select from mobile_profiles m where m.owner=users.id)
+            """,mode,c.username());
+        return session(authenticate(users,c.password()));
     }
 
-    private Map<String,String> session(UUID owner) {
+    UUID authenticate(List<Map<String,Object>> users,String password) {
+        String hash=users.isEmpty()?dummyHash:(String)users.getFirst().get("password_hash");
+        if (!passwords.matches(password,hash) || users.isEmpty())
+            throw new IllegalArgumentException("BAD_LOGIN");
+        return (UUID)users.getFirst().get("id");
+    }
+
+    Map<String,String> session(UUID owner) {
         db.update("delete from sessions where expires<=now()");
         byte[] bytes=new byte[32];
         random.nextBytes(bytes);

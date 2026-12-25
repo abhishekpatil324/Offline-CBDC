@@ -73,6 +73,7 @@ export async function step(id,name,pin,password,issuer){
   invoke(id,'shell','am','force-stop',app)
   const args=['-s',id,'shell','am','instrument','-w','-e','step',name]
   if(['sender','receiver','syncSender','syncReceiver'].includes(name))args.push('-e','password',password,'-e','issuer',issuer)
+  if(process.env.RELAY_MOBILE_LAB==='true')args.push('-e','mobile','true')
   const job=spawn(adb,[...args,runner],{windowsHide:true,stdio:['ignore','pipe','pipe']})
   let output='',done=false
   job.stdout.on('data',chunk=>output+=chunk)
@@ -157,5 +158,7 @@ if(import.meta.main){
   assert.match(issuer,/^[a-zA-Z0-9_-]{43}$/)
   const pin=String(randomInt(100000,1000000))
   for(const id of [A,B])provision(id,pin)
-  await exchange(pin,randomUUID(),issuer)
+  const mobile=process.env.RELAY_MOBILE_LAB==='true'
+  if(mobile)console.log('Using synthetic mobile accounts with a funded offline wallet.')
+  await exchange(pin,mobile?'Lab9'+randomUUID():randomUUID(),issuer)
 }

@@ -26,6 +26,24 @@ public class AuditLedger {
                 select count(*) from (select owner,bucket from ledger_entries where bucket<>'ISSUER'
                     group by owner,bucket having sum(delta)<0) invalid
                 """);
+            long mobilePosts=count(db,"select count(*) from mobile_postings");
+            long mobileErrors=count(db,"""
+                select count(*) from mobile_postings p
+                where not exists(select from ledger_entries e where e.journal=p.id and e.owner=p.payer
+                    and e.bucket=p.source and e.delta=-p.paise)
+                   or not exists(select from ledger_entries e where e.journal=p.id and e.owner=p.receiver
+                    and e.bucket=p.destination and e.delta=p.paise)
+                """);
+            long walletErrors=count(db,"""
+                select count(*) from (
+                    select owner from (
+                        select owner,delta as amount from ledger_entries where bucket='OFFLINE'
+                        union all select receiver,-paise from mobile_postings where destination='OFFLINE'
+                        union all select payer,paise from mobile_postings where source='OFFLINE'
+                        union all select g.owner,g.paise from peer_grants g join mobile_profiles m on m.owner=g.owner
+                    ) flows group by owner having sum(amount)<>0
+                ) unmatched
+                """);
             long posts=count(db,"select count(*) from peer_postings");
             long invalidHolds=count(db,"""
                 select count(*) from peer_grants g
@@ -89,7 +107,10 @@ public class AuditLedger {
                 "incorrect hold releases %d, incorrect counterparties %d, terminal errors %d, cross-mode accounts %d%n",
                 journals,posts,unbalanced,negative,invalidHolds,wrongOwner,terminalErrors,crossMode);
             System.out.printf("Orphaned peer journals %d, accounts with unmatched reserves %d%n",orphaned,reserveErrors);
-            if(unbalanced+negative+invalidHolds+wrongOwner+terminalErrors+crossMode+brokenSeals+badDelivery+orphaned+reserveErrors!=0)
+            System.out.printf("Mobile postings %d, incorrect legs %d, unmatched offline wallets %d%n",
+                mobilePosts,mobileErrors,walletErrors);
+            if(unbalanced+negative+invalidHolds+wrongOwner+terminalErrors+crossMode+brokenSeals+badDelivery
+                +orphaned+reserveErrors+mobileErrors+walletErrors!=0)
                 throw new IllegalStateException("Ledger audit failed");
         }
     }

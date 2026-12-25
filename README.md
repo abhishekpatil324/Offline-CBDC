@@ -14,13 +14,30 @@ Read [progress](PROJECT_STATUS.md), [decisions](DECISIONS.md), [reference implem
 
 ## Try the wallet first
 
-With Node 24 and npm 11, run `npm ci --ignore-scripts` and `npm run website` at the root. Go straight to [the wallet](http://127.0.0.1:5173/#wallet). Choose **Scan & Pay**, **Mobile Number** or **UPI ID**, review the address and amount, then press **Send**. Use fictional details. The browser can read a UPI payment QR from a camera or image locally. It checks the format and saves a masked activity label. It does not verify a bank account or initiate UPI.
+With Node 24 and npm 11, run `npm ci --ignore-scripts` and `npm run website` at the root. For mobile accounts, start the [local simulation API and PostgreSQL](#local-setup) too. Use fictional details and a disposable test password.
+
+### Sign in and send by mobile number
+
+1. Open [the wallet](http://127.0.0.1:5173/#wallet) in two browser windows. In each, choose **Sign in → Create account**. Register two different test numbers. Each account receives ₹5,000 in simulated funds once.
+2. Use a ten-digit Indian mobile number starting with 6–9. The website also accepts +91. Names support Unicode letters, spaces, hyphens, apostrophes and periods. Choose a 12–64 character printable ASCII password with a letter and digit, excluding your mobile number. The lab does not send SMS or verify ownership.
+3. Enter the second user's number in the first window and choose **Check number**. Confirm their name, enter the amount, choose a balance and select **Review payment**. Only the final **Send** posts the transfer. Both users must have an unexpired session. An unregistered number and a signed-out recipient produce different messages.
+4. Compare the journal ID in both users' activity. If the confirmation goes missing, choose **Retry original transfer** in the same tab. After reloading, sign in again. The account balance persists in PostgreSQL. **Sign out** ends that session. Other sessions remain valid until logout or the 30-minute expiry.
+
+### Fund an offline wallet
+
+Choose **Fund offline wallet**, enter an amount and confirm. The account decreases and the offline wallet increases by exactly that amount. **Balance details → Return to account** moves unreserved funds back. The wallet and existing reserves together can hold up to ₹2,000. The website needs a connection even when paying from the offline balance because it checks the recipient's session.
+
+For a disconnected exchange, use the [signed Android wallet](#signed-two-phone-transfers). Sign in with the same ten digits and password, enroll the phone, then reserve an allowance from the funded offline balance before disconnecting. Each allowance is restricted by the existing risk policy. Reserved money is unavailable for web payments. Settlement returns unused change to the account. The offline exchange uses signed QR or Bluetooth evidence and does not look up a phone number.
+
+### Guest demo
+
+**Scan & Pay** and **UPI ID** in the guest wallet are browser-only demonstrations. The browser reads a UPI payment QR from a camera or image locally. It checks the format and saves a masked activity label. It does not verify a bank account or initiate UPI. **Mobile Number** opens sign-in.
 
 The [interactive overview](http://127.0.0.1:5173/) opens on a spring pool. Tap the water for ripples. Drag, tap or use the arrow keys to turn the card. Pick a finish to change the wallet too. Scroll for two guided examples, or choose **Open wallet** at any point. Skip the intro with Escape, scrolling or the skip button. The circular arrow replays it. The overview respects reduced motion.
 
 In the wallet, **Details** shows how much you can spend offline and what is on hold. Tap a held payment to open its receipt. **Count cash** lets you add demo notes and undo the last one. Choose **Use** to fill the amount. Only **Send** creates a payment.
 
-To test recovery, switch **Payment method** to Bluetooth or QR code, enable **Simulate a lost receipt** and send. Reload, open recovery, use the other channel and reconnect. Check the purchase ID and the single debit in Activity. The ₹5,000 opening credit, ₹500 offline allowance and all browser payments are simulated. The browser keeps its own IndexedDB history. Clearing site storage resets it.
+To test guest recovery, switch **Payment method** to Bluetooth or QR code, enable **Simulate a lost receipt** and send. Reload, open recovery, use the other channel and reconnect. Check the purchase ID and the single debit in Activity. Guest activity stays in IndexedDB. Clearing site storage resets the guest demo.
 
 ![RELAY wallet](docs/design/wallet.png)
 
@@ -64,7 +81,7 @@ The peer lab requires Android 11+ for secure signing and Android 12+ with compat
 
 The lab can queue multiple payments with distinct grants. [Operations](http://127.0.0.1:5174) now shows outstanding allowances, device trust, review cases, ledger checks and processing times for your account. See the [pre-device experiments](docs/research/pre-device.md) for the reproducible recovery and load tests.
 
-No physical phones are needed for the [two-emulator test](docs/architecture/phone-transfers.md#two-virtual-phones-without-hardware). The test exchanges QR images in airplane mode, stops the wallet process between stages and reconciles over certificate-verified loopback HTTPS. The customer website stays independent.
+No physical phones are needed for the [two-emulator test](docs/architecture/phone-transfers.md#two-virtual-phones-without-hardware). The test exchanges QR images in airplane mode, stops the wallet process between stages and reconciles over certificate-verified loopback HTTPS. It uses disposable lab usernames by default. Set `$env:RELAY_MOBILE_LAB='true'` before running `./scripts/virtual-phones.ps1` to register synthetic mobile profiles, fund the wallet through the API and sign in on Android instead.
 
 ## Android demo
 

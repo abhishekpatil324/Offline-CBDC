@@ -51,9 +51,10 @@ function Title(){
 type StudioProps={
   wallet: Wallet; finish: number; onFinish:(index:number)=>void
   go:(dest:Destination, preset?:Preset)=>void
+  signIn?:()=>void
 }
 
-export function Experience({wallet,finish,onFinish,go}:StudioProps){
+export function Experience({wallet,finish,onFinish,go,signIn}:StudioProps){
   const spring=useSpring()
   const root=useRef<HTMLDivElement>(null)
   const canvas=useRef<HTMLCanvasElement>(null)
@@ -237,6 +238,7 @@ export function Experience({wallet,finish,onFinish,go}:StudioProps){
         <div className="top-actions">
           {spring.phase!=='complete'&&<button className="skip" onClick={spring.skip}>Skip intro <ArrowRight size={16}/></button>}
           {spring.phase==='complete' && scene===0 && <button className="replay" onClick={()=>{setFace(0);spring.play()}} title="Replay intro" aria-label="Replay intro"><RotateCcw size={17}/></button>}
+          {signIn&&<button className="enter home-login" onClick={signIn}>Sign in</button>}
           <button className="enter" onClick={()=>open()}><WalletMinimal size={18}/> Open wallet</button>
         </div>
       </div>

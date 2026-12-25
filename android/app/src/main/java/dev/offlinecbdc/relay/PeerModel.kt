@@ -105,12 +105,20 @@ class PeerModel(app:Application):AndroidViewModel(app) {
     }
     fun login(alias:String,password:String,register:Boolean)=run {
         val w=state!!
-        require(w.username.isEmpty()||alias==w.username)
+        val mobile=alias.matches(Regex("[6-9][0-9]{9}"))
+        require(w.username.isEmpty() || alias==w.username || mobile)
+        require(!mobile || !register)
         check(api("mode").getString("mode")=="SIMULATION")
         session=""
-        session=api(if(register)"register" else "login",
-            JSONObject().put("username",alias).put("password",password)).getString("token")
+        val reply=api(if(mobile)"mobile/login" else if(register)"register" else "login",
+            JSONObject().put(if(mobile)"mobile" else "username",alias).put("password",password))
+        session=reply.getString("token")
+        val identity=if(mobile)reply.getString("alias") else alias
         try {
+            if(w.username.isNotEmpty() && identity!=w.username) {
+                api("logout",JSONObject())
+                throw Rejected("ACCOUNT_MISMATCH")
+            }
             publicRoot=api("peer/issuer").getString("issuer")
             Proof.key(publicRoot)
             require(w.issuer.isEmpty()||w.issuer==publicRoot)
@@ -119,7 +127,7 @@ class PeerModel(app:Application):AndroidViewModel(app) {
             connected=false
             throw e
         }
-        if(w.username.isEmpty())save(w.copy(username=alias))
+        if(w.username.isEmpty())save(w.copy(username=identity))
         attempts.clear()
         connected=true
         refreshTrust()

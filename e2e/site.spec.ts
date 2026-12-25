@@ -232,16 +232,18 @@ for(const [method,alt] of [['Bluetooth','QR'],['QR code','Bluetooth']]){
   })
 }
 
-test('another tab sees the same balance, custom recipient and funding',async({page,context})=>{
+test('mobile numbers require sign-in and guest payments stay in the browser',async({page,context})=>{
   await page.goto(site)
   const second=await context.newPage()
   await second.goto(site)
   await expect(second.getByTestId('balance')).toBeVisible()
   await click(page,'Mobile Number')
-  await page.getByRole('textbox',{name:'Mobile Number'}).fill('9000000001')
-  await click(page,'Use recipient')
+  await expect(page.getByRole('dialog',{name:'Sign in'})).toBeVisible()
+  await click(page,'Close')
+  await expect(page.getByRole('button',{name:'Send ₹150'})).toBeDisabled()
+  await pickPayee(page)
   await click(page,'Send ₹150')
-  await expect(page.getByRole('dialog')).toContainText('Mobile •••• 0001')
+  await expect(page.getByRole('dialog')).toContainText('sa•••@demo')
   await expect(second.getByTestId('balance')).toHaveText('₹4,850.00')
   await click(second,'Add money')
   await click(second,'Add ₹500')

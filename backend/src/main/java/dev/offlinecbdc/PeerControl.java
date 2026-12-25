@@ -119,6 +119,11 @@ class PeerControl {
             """,Integer.class,owner);
         boolean blocked=watch.frozen(owner) || ((Number)stats.get("expired")).longValue()>0;
         long limit=PeerLimits.reserve(open,recent,blocked);
+        if(limit>0 && ledger.mobile(owner)) {
+            long funded=ledger.balance(owner,"OFFLINE");
+            if(funded<limit) return new Policy(funded,"OFFLINE_WALLET",open,recent,
+                PeerLimits.exposure(open,recent,blocked));
+        }
         return new Policy(limit,blocked?"RISK_HOLD":recent>=6?"VELOCITY_LIMIT":open>=PeerLimits.MAX_OPEN?
             "OUTSTANDING_GRANT":limit<CAP?"REDUCED_LIMIT":"STANDARD",open,recent,
             PeerLimits.exposure(open,recent,blocked));

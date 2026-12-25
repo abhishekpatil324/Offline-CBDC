@@ -1,4 +1,12 @@
 # Offline-CBDC progress
+
+## Mobile accounts and wallet funding
+
+Start the local simulation API and open the [wallet](http://127.0.0.1:5173/#wallet). Choose **Sign in → Create account** with a fictional name, Indian mobile number and disposable password. See the [two-account walkthrough](README.md#sign-in-and-send-by-mobile-number). A mobile payment requires both users to have valid sessions at posting. Each user sees the same journal ID. Funding transfers value from the account to the offline wallet. Android can turn funded value into a signed allowance while connected.
+
+The web, API and Android checks are recorded in the [experiment log](docs/research/milestones.md#mobile-accounts). These features are local simulations. Number ownership, real bank funding and physical phone behavior remain unverified.
+
+## Initial setup
 Phase 0 initial review complete. Empty Windows 11 workspace initialized. Nine reference snapshots inspected statically and 16 publications or institutional sources compared. Review depth varies. No priority claim.
 
 Git 2.54, Node 24.14.1, npm 11.11, bundled Python 3.12.14, Chrome 159, Edge 159. System Java 8 runtime only. Maven, Gradle, adb, Android Studio, SDK and PostgreSQL absent from PATH or standard locations at inspection. Docker 29.6.1 and Compose 5.3.0 installed, engine unavailable. Project-local Temurin 21.0.13.1, Maven 3.9.11 and PostgreSQL 17.12 executables verified. Tool archives and source snapshots ignored.

@@ -2,6 +2,37 @@
 
 All measurements here use synthetic accounts and loopback services on one Windows workstation. The two Android guests execute the app in Android 12. The Node clients, database fixtures and finite model run separately. Each experiment has a different workload.
 
+## Mobile accounts
+
+The version 9 migration ran against an empty PostgreSQL cluster during verification and the existing local simulation database at startup. The Maven command in [Reproducing the audit](#reproducing-the-audit) passed 40 tests. The tests include two concurrent attempts to spend ₹4,000 from the same ₹5,000 account, retries with identical or changed data, and rejection of stale sessions. A server integration test funded ₹250, reserved it with a signed lab device request, settled ₹150 and returned ₹100 to the account.
+
+The [Android build commands](#security-and-android) produced both debug APKs and passed 19 JVM tests, including the optional loopback exchange. Use the following commands from the repository root with the simulation API running.
+
+```powershell
+npm.cmd test
+npm.cmd run build -w website
+node.exe scripts/check-api.mjs
+$env:RELAY_PEER_LAB='true'
+npm.cmd run e2e -- mobile.spec.ts site.spec.ts peer.spec.ts console.spec.ts
+```
+
+Nine web unit tests and 14 browser scenarios passed. The API schema contained 30 simulation routes. Two Chrome sessions registered synthetic users. The sender moved ₹500 into the wallet. A transfer after recipient logout was rejected without debit. After the recipient signed in, the test withheld the response to a committed ₹150.75 payment. Retrying returned the same purchase reference and both users saw the same journal. Returning the ₹500 wallet balance left ₹4,849.25 in the sender's account and ₹5,150.75 in the receiver's. Signing back in after a reload preserved the sender's balance.
+
+The first emulator regression stopped at a cancellation when the instrumentation read the expected condition and the notice separately. The test now checks them together on the UI thread. The checks for unchanged grants and an empty payment still apply.
+
+Rebuild the test APK and run the profile-based exchange on two Android 12 emulators with the signed API running.
+
+```powershell
+. ./scripts/local.ps1
+./.tools/gradle-8.11.1/bin/gradle.bat -p android -PpeerLab=true :app:assembleDebugAndroidTest --max-workers=2 --offline
+$env:RELAY_MOBILE_LAB='true'
+./scripts/virtual-phones.ps1
+```
+
+All 16 stages passed. The test registered two fictional mobile accounts, funded the sender's offline wallet with ₹750 through the website API and logged out of the setup sessions. The Android clients signed in by number. The sender reserved ₹500 and ₹250. With guest networking disabled, the wallets exchanged QR images via the ADB test harness and completed purchases of ₹150.75 and ₹310.25. The two phones recovered the same journals after restarts and a dropped receipt. Final simulated balances were ₹4,539 and ₹5,461.
+
+The [read-only ledger audit](#fresh-requests-repeated-requests-and-accounting) checked 1,189 cumulative local journals including nine mobile postings and 310 signed peer settlements. It found zero incorrect legs, unmatched offline wallets, unmatched reserves, negative balances or unbalanced journals. The web flows require server connectivity. No SMS provider, physical phone or bank participated.
+
 ## Settlement and wallet audit
 
 These checks ran on Windows with Java 21, PostgreSQL 17 and disposable simulation users. The verification database used an empty PostgreSQL cluster bound to 127.0.0.1. The signed loopback API also upgraded an existing lab database from version 7 to version 8. Before migration, the read-only auditor found no exceptions in 858 journals and 181 peer transfers.

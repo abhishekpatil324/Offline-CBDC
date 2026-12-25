@@ -242,15 +242,19 @@ class PeerActivity:ComponentActivity() {
             HorizontalDivider()
             if(!vm.connected){
                 Text("Connect by USB for setup or sync. Use a disposable lab account.")
-                var name by remember(w.username){mutableStateOf(w.username)}
+                val mobileAccount=w.username.matches(Regex("m_[0-9a-f]{32}"))
+                var name by remember(w.username){mutableStateOf(if(mobileAccount)"" else w.username)}
                 var password by remember {mutableStateOf("")}
-                OutlinedTextField(name,{name=it.take(40)},enabled=w.username.isEmpty(),label={Text("Username")},singleLine=true)
+                OutlinedTextField(name,{name=it.take(40)},enabled=w.username.isEmpty()||mobileAccount,
+                    label={Text(if(mobileAccount)"Mobile number" else "Mobile number or lab username")},singleLine=true)
+                val mobile=name.matches(Regex("[6-9][0-9]{9}"))
+                if(mobile || mobileAccount) Text("Register and fund your offline wallet on the RELAY website.")
                 OutlinedTextField(password,{password=it.take(64)},label={Text("Password · 12+ characters")},
                     singleLine=true,visualTransformation=PasswordVisualTransformation())
-                val ready=enabled && name.matches(Regex("[a-z0-9_]{3,40}")) && password.length>=12
+                val ready=enabled && (if(mobileAccount)mobile else name.matches(Regex("[a-z0-9_]{3,40}"))) && password.length>=12
                 Row {
                     Button({vm.login(name,password,false);password=""},enabled=ready){Text("Sign in")}
-                    if(w.username.isEmpty())TextButton({vm.login(name,password,true);password=""},enabled=ready){Text("Create account")}
+                    if(w.username.isEmpty() && !mobile)TextButton({vm.login(name,password,true);password=""},enabled=ready){Text("Create account")}
                 }
             }else Row {
                 TextButton(vm::refresh,enabled=enabled){Text("Refresh balance")}

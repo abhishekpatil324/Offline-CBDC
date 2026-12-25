@@ -81,6 +81,35 @@ class PeerTransfersTest {
         return db.queryForObject("select coalesce(sum(delta),0) from ledger_entries where owner=? and bucket=?",
             Long.class,phone.user,bucket);
     }
+    @Autowired MobileWallet mobileWallet;
+    @Test void mobileFundsBecomeASingleSignedOfflineAllowance() throws Exception {
+        String mobile="7"+ThreadLocalRandom.current().nextInt(100000000,1000000000);
+        var login=mobileWallet.register(new MobileApi.Registration(mobile,"Maya Das","Lab"+UUID.randomUUID()));
+        String alias=login.get("alias");
+        UUID user=db.queryForObject("select owner from mobile_profiles where mobile=?",UUID.class,mobile);
+        var keys=pair();
+        var device=UUID.randomUUID();
+        var cert=service.enroll(user,signed(keys,enrollment(device,alias,encode(keys.getPublic().getEncoded()),issuer.encoded())));
+        assertFalse(cert.get("certificate").contains(mobile));
+        payer=new Phone(user,device,keys,cert.get("certificate"));
+        var ref=UUID.randomUUID();
+        var requested=new PeerApi.Hold(ref,device,25000,signed(keys,reserveBody(ref,device,25000)));
+        assertEquals(0,control.policy(user).limit());
+        assertThrows(IllegalArgumentException.class,()->service.hold(user,requested));
+        mobileWallet.transfer(user,Security.digest(login.get("token")),new MobileApi.Transfer(UUID.randomUUID(),
+            MobileApi.Action.LOAD,MobileApi.Source.AVAILABLE,25000,null));
+        assertEquals(25000,control.policy(user).limit());
+        grant=service.hold(user,requested).get("grant");
+        assertEquals(grant,service.hold(user,requested).get("grant"));
+        assertEquals(0,balance(payer,"OFFLINE"));
+        assertEquals(25000,balance(payer,"RESERVED"));
+        assertEquals(475000,balance(payer,"AVAILABLE"));
+        service.settle(receiver.user,exchange(receiver,15000));
+        assertEquals(485000,balance(payer,"AVAILABLE"));
+        assertEquals(0,balance(payer,"RESERVED"));
+        assertEquals(515000,balance(receiver,"AVAILABLE"));
+    }
+
     @Test void receiverFirstRecoversMissingAck() throws Exception {
         var b=exchange(receiver,12345);
         assertEquals(480000,balance(payer,"AVAILABLE"));

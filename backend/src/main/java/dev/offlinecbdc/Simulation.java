@@ -40,6 +40,10 @@ class Simulation {
         return device;
     }
 
+    boolean mobile(UUID owner) {
+        return db.queryForObject("select exists(select from mobile_profiles where owner=?)",Boolean.class,owner);
+    }
+
     long balance(UUID owner,String bucket) {
         return db.queryForObject("select coalesce(sum(delta),0) from ledger_entries where owner=? and bucket=?",
             Long.class,owner,bucket);

@@ -1,13 +1,16 @@
-import { useEffect, useRef, useState, type ReactNode } from 'react'
+import { useEffect, useRef, useState } from 'react'
 import { createRoot } from 'react-dom/client'
 import {
-  ArrowRight, ArrowUpRight, Banknote, Bluetooth, Check, ChevronDown, ChevronRight,
-  Eye, EyeOff, Info, Plus, ScanLine, Smartphone, AtSign, QrCode, ReceiptText, Signal,
-  Wifi, WifiOff, X, Clock3, CircleAlert
+  ArrowRight, ArrowUpRight, Bluetooth, Check, ChevronDown, ChevronRight,
+  Info, ScanLine, Smartphone, AtSign, QrCode, ReceiptText, Signal,
+  Wifi, WifiOff, Clock3, CircleAlert, UserRound
 } from 'lucide-react'
 import '@fontsource-variable/manrope'
-import { Merchant, Ridges } from './Artwork'
-import { BalanceSheet, CashCounter, Purse, TransferPath } from './Money'
+import { Merchant } from './Artwork'
+import { BalanceSheet, CashCounter, TransferPath } from './Money'
+import { Sheet, Amount, WalletCard } from './WalletParts'
+import { Access, MemberWallet } from './MemberWallet'
+import type { Session } from './mobile'
 import { transact } from './store'
 import { available, format, paise, remaining, type Channel, type Command, type Entry, type Wallet } from './wallet'
 import {methodsToPay,parsePayee,type Payee,type Method as PayeeMethod} from './recipient'
@@ -20,67 +23,12 @@ const repo = 'https://github.com/abhishekpatil324/Offline-CBDC'
 const methods = { Online: Wifi, Bluetooth, QR: QrCode }
 const names = { Online: 'Online', Bluetooth: 'Bluetooth', QR: 'QR code', Deposit: 'Wallet credit' }
 const status = { settled: 'Settled', pending: 'Pending settlement', uncertain: 'Receipt missing' }
-type Modal = 'help' | 'fund' | 'method' | 'recipient' | 'receipt' | 'allowance' | 'balance' | 'cash' | null
+type Modal = 'help' | 'fund' | 'method' | 'recipient' | 'receipt' | 'allowance' | 'balance' | 'cash' | 'login' | null
 const updated = 'relay:updated'
 function timestamp(e: Entry) {
   return new Date(e.at).toLocaleString('en-IN', {day:'numeric',month:'short',hour:'numeric',minute:'2-digit'})
 }
 
-function Sheet({title,children,close,receipt}:{title:string;children:ReactNode;close:()=>void;receipt:boolean}) {
-  const dialog = useRef<HTMLDialogElement>(null)
-  useEffect(() => {
-    const el = dialog.current!
-    el.showModal()
-    return () => el.close()
-  }, [])
-  return <dialog className={receipt?'ticket':''} ref={dialog} aria-label={title} onCancel={close} onClick={e=>{
-    if (e.target === dialog.current) close()
-  }}>
-    <section className="sheet">
-      <div className="row"><h2>{title}</h2>
-        <button className="icon" aria-label="Close" onClick={close}><X/></button>
-      </div>
-      {children}
-    </section>
-  </dialog>
-}
-
-function Amount({value,setValue,choices,count}:{value:string;setValue:(v:string)=>void;choices:number[];count?:()=>void}) {
-  return <div className="amount">
-    {count&&<button type="button" className="count-cash" onClick={count}><Banknote size={19}/> Count cash</button>}
-    <label>Amount
-      <span className="field"><span>₹</span>
-        <input aria-label="Amount in rupees" inputMode="decimal" placeholder="0" value={value}
-          maxLength={9} onFocus={e=>e.target.select()} onChange={e=>setValue(e.target.value)}/>
-        <small>INR</small>
-      </span>
-    </label>
-    <div className="quick">{choices.map(n=><button type="button" key={n}
-      aria-pressed={paise(value)===n*100} onClick={()=>setValue(String(n))}>{format(n*100)}</button>)}</div>
-  </div>
-}
-
-function WalletCard({wallet,show,hide,onAdd,details}:{wallet:Wallet;show:boolean;hide:()=>void;onAdd:()=>void;details:()=>void}) {
-  return <section className="card" aria-label="Your wallet" onPointerMove={e=>{
-    if(e.pointerType==='mouse') {
-      const box=e.currentTarget.getBoundingClientRect()
-      e.currentTarget.style.setProperty('--cursor',((e.clientX-box.left)/box.width)*100+'%')
-    }
-  }}>
-    <Ridges/>
-    <div className="card-brand"><Logotype/><span>₹</span></div>
-    <div className="balance">
-      <button onClick={hide} aria-label={show?'Hide balances':'Reveal balances'}>
-        Available balance {show?<Eye size={18}/>:<EyeOff size={18}/>}
-      </button>
-      <strong className={available(wallet)>=1000000?'long':''} data-testid="balance">{show?format(available(wallet),true):'₹ ••••••'}</strong>
-    </div>
-    <button className="add" onClick={onAdd}><Plus size={17}/> Add money</button>
-    <button className="wallet-detail" onClick={details} aria-label="Balance details">
-      <Purse/><span>Details <ChevronRight size={14}/></span>
-    </button>
-  </section>
-}
 
 function HistoryList({wallet,expanded,open,all,show}:{
   wallet:Wallet;expanded:boolean;open:(id:string)=>void;all:()=>void;show:boolean
@@ -109,9 +57,13 @@ function route():Destination{
 }
 function App(){
   const [wallet,setWallet] = useState<Wallet>()
+  const [member,signIn] = useState<Session>()
   const [issue,alert] = useState('')
   const [busy,block] = useState(false)
-  const [modal,popup] = useState<Modal>(null)
+  const [modal,popup] = useState<Modal>(()=>{
+    try{return route()!=='overview' && sessionStorage.getItem('relay.member')?'login':null}
+    catch{return null}
+  })
   const [page,navigate] = useState(route)
   const [finish,setFinish] = useState(()=>{
     try { return Math.max(0, finishes.indexOf(localStorage.getItem('relay.finish')??'')) }
@@ -149,6 +101,22 @@ function App(){
     return ()=>{window.removeEventListener('storage',storage);window.removeEventListener('focus',refresh)}
   },[])
 
+  useEffect(()=>{
+    if(!member)return
+    // Only a non-sensitive sign-in hint survives reload. End this tab's server
+    // session when the document goes away. Expiry covers a missed notification.
+    const leave=()=>{
+      fetch('/api/logout',{method:'POST',headers:{Authorization:'Bearer '+member.token},
+        credentials:'omit',keepalive:true,redirect:'error'}).catch(()=>{})
+    }
+    const restore=(event:PageTransitionEvent)=>{
+      if(event.persisted){signIn(undefined);open('login')}
+    }
+    window.addEventListener('pagehide',leave)
+    window.addEventListener('pageshow',restore)
+    return ()=>{window.removeEventListener('pagehide',leave);window.removeEventListener('pageshow',restore)}
+  },[member])
+
   function open(view:Modal){ alert('');popup(view) }
   function receipt(id:string){select(id);open('receipt')}
   function browse(all:boolean){go(all?'activity':'wallet')}
@@ -158,7 +126,7 @@ function App(){
       navigate(dest)
       window.scrollTo(0,0)
     }
-    if (preset && wallet) {
+    if (preset && wallet && !member) {
       perform({type:'connect',online:false},()=>{
         via('Bluetooth')
         simulate(preset==='recovery')
@@ -183,8 +151,19 @@ function App(){
       refresh()
     } finally {lock.current=false;block(false)}
   }
+  function exit(expired:boolean){
+    if(!expired)try{sessionStorage.removeItem('relay.member')}catch{/* Private session. */}
+    signIn(undefined);open(expired?'login':null)
+  }
+  const access=modal==='login' && <Access close={()=>exit(false)} onLogin={session=>{
+    try{sessionStorage.setItem('relay.member','1')}catch{/* Session stays in memory. */}
+    signIn(session);choose(undefined);open(null);go('wallet')
+  }}/>
+  if(member && page!=='overview') return <MemberWallet session={member} finish={finish} activity={activity}
+    onExit={exit} go={go}/>
   if (!wallet) return <main className="loading">{issue||'Opening your demo wallet…'}</main>
-  if(page==='overview') return <><Experience wallet={wallet} finish={finish} onFinish={paint} go={go}/>
+  if(page==='overview') return <><Experience wallet={wallet} finish={finish} onFinish={paint} go={go} signIn={member?undefined:()=>open('login')}/>
+    {access}
     {issue&&<p className="studio-error" role="alert">{issue}</p>}</>
   const current=wallet.entries.find(e=>e.id===selected)
   const lost=wallet.entries.find(e=>e.phase==='uncertain')
@@ -222,7 +201,7 @@ function App(){
         <button aria-current={activity?'page':undefined} onClick={()=>browse(true)}>Activity</button>
         <button onClick={()=>open('help')}>How it works</button>
       </nav>
-      <div className="controls"><span className="demo">Demo mode</span>
+      <div className="controls"><button className="member-login" onClick={()=>open('login')}><UserRound size={17}/> Sign in</button>
         <button className={'network '+(wallet.online?'':'offline')} onClick={()=>open('method')} aria-label="Change connection">
           {wallet.online?<Wifi/>:<WifiOff/>}{wallet.online?'Online':'Offline'}<ChevronDown size={15}/>
         </button>
@@ -231,7 +210,7 @@ function App(){
     <main className={activity?'expanded':''}>
       {!activity&&<>
         <section className="wallet">
-          <WalletCard wallet={wallet} show={show} hide={()=>reveal(!show)} onAdd={()=>open('fund')} details={()=>open('balance')}/>
+          <WalletCard balance={available(wallet)} show={show} hide={()=>reveal(!show)} onAdd={()=>open('fund')} details={()=>open('balance')}/>
           <button className="allowance" onClick={()=>open('allowance')}>
             <Signal size={19}/> Offline allowance <Info size={15}/>
             <strong>{show?format(remaining(wallet),true):'••••'}</strong>
@@ -247,7 +226,7 @@ function App(){
               <div className="recipients">
               {methodsToPay.map((label,i)=>{
                 const Icon=[ScanLine,Smartphone,AtSign][i]
-                return <button key={label} aria-pressed={recipient?.method===label} onClick={()=>{pick(label);open('recipient')}}>
+                return <button key={label} aria-pressed={recipient?.method===label} onClick={()=>{pick(label);open(label==='Mobile Number'?'login':'recipient')}}>
                   <span className={'sign sign'+i}><Icon size={27} aria-hidden="true"/></span>
                   <span>{label}</span>{recipient?.method===label&&<Check className="tick"/>}
                 </button>
@@ -273,7 +252,8 @@ function App(){
       <HistoryList key={String(activity)} wallet={wallet} expanded={activity} all={()=>browse(true)} show={show} open={receipt}/>
     </main>
     <footer>Simulated funds only <span>·</span> Offline-CBDC <a href={repo}>GitHub <ArrowUpRight size={14}/></a></footer>
-    {modal&&<Sheet receipt={modal==='receipt'} close={()=>open(null)} title={({help:'How it works',fund:'Add demo money',method:'Payment method',recipient:picker,
+    {access}
+    {modal&&modal!=='login'&&<Sheet receipt={modal==='receipt'} close={()=>open(null)} title={({help:'How it works',fund:'Add demo money',method:'Payment method',recipient:picker,
       receipt:current?.phase==='uncertain'?'Recover payment':'Receipt',allowance:'Offline allowance',
       balance:'Available balance',cash:'Count demo cash'})[modal]}>
       {modal==='balance'&&<BalanceSheet wallet={wallet} show={show} toggle={()=>reveal(!show)} open={receipt}/>}
@@ -283,7 +263,7 @@ function App(){
         <p>This is a local demo with simulated rupees. Choose a recipient and amount, then send. No bank or payment provider is involved.</p>
         <h3>Try a network failure</h3>
         <p>Choose Bluetooth or QR code to go offline. Turn on “Simulate a lost receipt” and send. Recover using the other method, then reconnect to settle the original purchase.</p>
-        <p>Activity is saved in this browser. Clearing site data clears the simulation. The operations console and Android app use separate demo wallets.</p>
+        <p>Guest activity stays in this browser. Sign in with a test mobile number for shared balances, mobile payments and offline wallet funding.</p>
         <div className="links"><a href={repo+'/tree/main/docs/research'}>Research <ArrowUpRight/></a>
         <a href={repo+'#local-setup'}>Run locally <ArrowUpRight/></a>
         {location.hostname==='127.0.0.1'&&<a href="http://127.0.0.1:5174" target="_blank" rel="noopener noreferrer">Operations &amp; test checkout <ArrowUpRight/></a>}</div>
@@ -300,6 +280,7 @@ function App(){
       </>}
       {modal==='fund'&&(wallet.online?<><Amount value={funding} setValue={fund} choices={[100,500,1000,2000]}/>
         <p>Add simulated funds up to a balance of ₹10,000.</p>
+        <button className="choice" onClick={()=>open('login')}><UserRound/>Sign in to fund an offline wallet</button>
         <button className="primary" disabled={!added||busy} onClick={()=>{
           const id=crypto.randomUUID()
           perform({type:'fund',id,amount:added},()=>receipt(id))

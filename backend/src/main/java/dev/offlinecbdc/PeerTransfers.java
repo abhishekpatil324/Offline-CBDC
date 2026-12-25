@@ -83,6 +83,7 @@ class PeerTransfers {
         check(request.paise()<=risk.limit(),risk.reason());
         long expires=Math.min(time+DAY,(long)device.get("expires"));
         var token=issuer.sign(grantBody(request.id(),request.device(),request.paise(),time,expires));
+        if(ledger.mobile(owner)) ledger.post(owner,"OFFLINE_GRANT",request.id(),"OFFLINE","AVAILABLE",request.paise());
         UUID journal=ledger.post(owner,"PEER_HOLD",request.id(),"AVAILABLE","RESERVED",request.paise());
         db.update("insert into peer_grants(id,owner,device,paise,expires,token,journal) values(?,?,?,?,?,?,?)",
             request.id(),owner,request.device(),request.paise(),expires,token,journal);

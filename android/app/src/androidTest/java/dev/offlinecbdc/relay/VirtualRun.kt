@@ -19,6 +19,8 @@ import com.google.zxing.qrcode.QRCodeWriter
 import dev.offlinecbdc.protocol.PeerProof
 import java.io.File
 import java.security.Signature
+import java.util.UUID
+import org.json.JSONObject
 
 /** Test APK only. Fresh process for each stage, with no exported command receiver in the wallet. */
 class VirtualRun:Instrumentation() {
@@ -36,9 +38,15 @@ class VirtualRun:Instrumentation() {
         val deadline=SystemClock.elapsedRealtime()+45000
         while(SystemClock.elapsedRealtime()<deadline) {
             var ready=false
-            main { ready= !wallet.busy && condition() }
+            var declined=false
+            // A cancellation may arrive between two reads. Sample the condition and
+            // notice together on the UI thread, then evaluate that single observation.
+            main {
+                ready= !wallet.busy && condition()
+                declined= !wallet.busy && wallet.notice.isNotBlank()
+            }
             if(ready)return
-            if(!wallet.busy && wallet.notice.isNotBlank())error("Action declined")
+            if(declined)error("Action declined")
             SystemClock.sleep(160)
         }
         error("Timed out")
@@ -69,12 +77,30 @@ class VirtualRun:Instrumentation() {
         main { wallet.read(candidate) }
     }
     private fun login() {
-        val alias="avd_"+current.device.toString().replace("-","")
         val fresh=current.username.isEmpty()
-        check(fresh || current.username==alias)
         val password=checkNotNull(args.getString("password"))
-        main { wallet.login(alias,password,fresh) }
-        until("login"){wallet.connected && current.username==alias}
+        val mobile=args.getString("mobile")=="true"
+        val identity=if(mobile)(7000000000L+(current.device.mostSignificantBits ushr 1)%3000000000L).toString()
+            else "avd_"+current.device.toString().replace("-","")
+        val expected=if(mobile && fresh) {
+            // Use the same API as the website, then end that session before Android signs in.
+            val api=PeerClient()
+            check(api.call("mode").getString("mode")=="SIMULATION")
+            val sender=args.getString("step")=="sender"
+            val profile=api.call("mobile/register",JSONObject().put("mobile",identity).put("password",password)
+                .put("name",if(sender)"Sim Sender" else "Sim Receiver"))
+            api.session=profile.getString("token")
+            if(sender) {
+                api.call("mobile/transfers",JSONObject().put("purchase",UUID.randomUUID().toString())
+                    .put("action","LOAD").put("source","AVAILABLE").put("paise",75000))
+                check(api.call("mobile/state").getLong("offline")==75000L)
+            }
+            api.call("logout",JSONObject())
+            profile.getString("alias")
+        } else if(mobile)current.username else identity
+        check(fresh || current.username==expected)
+        main { wallet.login(identity,password,fresh && !mobile) }
+        until("login"){wallet.connected && current.username==expected}
     }
     override fun onStart() {
         val result=Bundle()
