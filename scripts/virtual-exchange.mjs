@@ -85,7 +85,7 @@ export async function step(id,name,pin,password,issuer){
     const windows=invoke(id,'shell','dumpsys','window')
     const focus=windows.match(/mCurrentFocus=Window\{(\w+) u0 BiometricPrompt\}/)?.[1]
     if(focus && !confirmed.has(focus) && /mFocusedApp=.*dev\.offlinecbdc\.relay\/.PeerActivity/.test(windows)){
-      if(confirmed.size>=(name==='sender'?2:1))throw Error('Unexpected authentication request')
+      if(confirmed.size>=(name==='sender'?3:1))throw Error('Unexpected authentication request')
       await delay(650)
       const active=invoke(id,'shell','dumpsys','window')
       if(!active.includes('mCurrentFocus=Window{'+focus+' u0 BiometricPrompt}') ||
@@ -130,13 +130,23 @@ async function exchange(pin,password,issuer){
     assert.equal(createHash('sha256').update(readImage(A)).digest('hex'),original)
     transfer(B,A,temp)
     assert.equal((await stage(A,'receipt')).purchase,invoice.purchase)
+    await stage(A,'park')
+    await stage(B,'park')
+    const next=await stage(B,'nextRequest')
+    assert.ok(next.purchase && next.purchase!==invoice.purchase)
+    transfer(B,A,temp)
+    assert.equal((await stage(A,'nextPay')).purchase,next.purchase)
+    transfer(A,B,temp)
+    assert.equal((await stage(B,'nextAccept')).purchase,next.purchase)
+    // Drop the second receipt completely. Only an authenticated server lookup may recover it.
+    for(const id of [A,B])network(id,false)
     network(B,true)
     const receiver=await stage(B,'syncReceiver')
     network(A,true)
     const sender=await stage(A,'syncSender')
     assert.ok(receiver.journal)
     assert.equal(sender.journal,receiver.journal)
-    console.log('Verified one purchase and matching journal. Sender 4849.25, receiver 5150.75 simulated INR.')
+    console.log('Two purchases and matching journals. Sender 4539.00, receiver 5461.00 simulated INR.')
   }finally{
     rmSync(temp,{recursive:true,force:true})
   }

@@ -75,6 +75,7 @@ class PeerTransfers {
             check(request.device().equals(prior.get("device")) && prior.get("paise").equals(request.paise()),"KEY_REUSED");
             return Map.of("grant",(String)prior.get("token"));
         }
+        control.checkIssuance(request.device());
         check(request.paise()>0 && request.paise()<=CAP && ledger.balance(owner,"RESERVED")+request.paise()<=200000,"RESERVE_CAP");
         var risk=control.policy(owner);
         check(request.paise()<=risk.limit(),risk.reason());
@@ -112,7 +113,7 @@ class PeerTransfers {
         return (UUID)row.get("owner");
     }
 
-    // The only write on this rejection path is a payer alert. It must survive the rejection.
+    // Only risk evidence and the issuance block survive this rejection.
     private static final class ConfirmedConflict extends IllegalArgumentException {
         ConfirmedConflict() { super("GRANT_ALREADY_SPENT"); }
     }
@@ -143,10 +144,13 @@ class PeerTransfers {
         check((long)grant.get("expires")>now(),"EXPIRED_GRANT");
         if(!one("select id from peer_postings where grant_id=?",p.grant().id()).isEmpty()) {
             // Notify the payer even when the other receiver is the first to report the conflict.
+            db.update("insert into peer_quarantine(device,grant_id) values(?,?) on conflict do nothing",
+                p.sender().id(),p.grant().id());
             watch.denied(sender,b.purchase(),"GRANT_ALREADY_SPENT");
             throw new ConfirmedConflict();
         }
         check(ledger.balance(sender,"RESERVED")>=p.grant().limit(),"MISSING_RESERVE");
+        LabTelemetry.link(db);
         UUID journal=UUID.randomUUID();
         db.update("""
             insert into peer_postings(id,purchase,grant_id,payer,receiver,receiving_device,held,paise,request,payment,receipt)

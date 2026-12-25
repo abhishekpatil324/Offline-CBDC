@@ -4,10 +4,16 @@ package dev.offlinecbdc.protocol;
 public final class PeerLimits {
     private PeerLimits() {}
     public static final int MAX_OPEN=3;
+    // Ordinal exposure indicator, not a probability of fraud.
+    public static int exposure(int open,int recent,boolean blocked) {
+        if(blocked || open<0 || open>=MAX_OPEN || recent<0 || recent>=6)return 100;
+        return Math.min(99,Math.max(open*35,recent*17));
+    }
     public static long reserve(int open,int recent,boolean blocked) {
-        if(blocked || open<0 || open>=MAX_OPEN || recent<0 || recent>=6) return 0;
-        if(open>=2 || recent>=4) return 10000;
-        if(open==1 || recent>=2) return 25000;
+        int score=exposure(open,recent,blocked);
+        if(score==100)return 0;
+        if(score>=68)return 10000;
+        if(score>=34)return 25000;
         return PeerProof.CAP;
     }
     public static long spend(PeerProof.Grant grant,long time) {

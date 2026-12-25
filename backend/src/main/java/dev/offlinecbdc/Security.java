@@ -31,7 +31,7 @@ class Security {
         return http.csrf(c -> c.disable())
             .sessionManagement(c -> c.sessionCreationPolicy(SessionCreationPolicy.STATELESS))
             .authorizeHttpRequests(a -> a.requestMatchers("/api/register","/api/login","/api/mode",
-                "/api/checkout/webhook",
+                "/api/checkout/webhook","/internal/metrics",
                 "/swagger-ui/**","/swagger-ui.html","/v3/api-docs/**").permitAll()
                 .anyRequest().authenticated())
             .exceptionHandling(e -> e.authenticationEntryPoint((req,res,ex) -> error(res,401,"SIGN_IN")))
@@ -46,7 +46,15 @@ class Security {
                 protected void doFilterInternal(HttpServletRequest req,HttpServletResponse res,FilterChain next)
                         throws IOException, ServletException {
                     res.setHeader("X-Request-Id",UUID.randomUUID().toString());
-                    if ("POST".equals(req.getMethod()) && req.getRequestURI().startsWith("/api/peer/") &&
+                    try (var span=LabTelemetry.start(req,res)) {
+                        inspect(req,res,next);
+                    }
+                }
+                private void inspect(HttpServletRequest req,HttpServletResponse res,FilterChain next)
+                        throws IOException, ServletException {
+                    if ("POST".equals(req.getMethod()) &&
+                        (req.getRequestURI().startsWith("/api/peer/") ||
+                            Set.of("/api/login","/api/register").contains(req.getRequestURI())) &&
                         (req.getContentLengthLong()<0 || req.getContentLengthLong()>
                             ("/api/peer/devices".equals(req.getRequestURI())?32768:4096))) {
                         error(res,413,"BOUNDED_BODY_REQUIRED");
@@ -57,7 +65,8 @@ class Security {
                         return;
                     }
                     String token=req.getHeader("Authorization");
-                    if (token != null && token.startsWith("Bearer ")) {
+                    if (token != null && token.matches("Bearer [0-9a-f]{64}") &&
+                        Collections.list(req.getHeaders("Authorization")).size()==1) {
                         db.queryForList("select owner from sessions s join users u on u.id=s.owner where token_hash=? and expires>now() and u.mode=?",
                             UUID.class,digest(token.substring(7)),mode).stream().findFirst().ifPresent(owner ->
                             SecurityContextHolder.getContext().setAuthentication(

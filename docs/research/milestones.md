@@ -1,0 +1,60 @@
+# RELAY experiment log
+
+All measurements here use synthetic accounts and loopback services on one Windows workstation. The two Android guests execute the app in Android 12. The Node clients, database fixtures and finite model run separately. Each experiment has a different workload.
+
+## Security and Android
+
+Use Java 21, PostgreSQL 17 and the [lab setup guide](../architecture/phone-transfers.md). Run the backend verification against a disposable loopback PostgreSQL database before starting the signed simulation API. The default local settings are loaded by `scripts/local.ps1`. In a separate shell with the server running, use the commands below.
+
+```powershell
+. ./scripts/local.ps1
+./.tools/gradle-8.11.1/bin/gradle.bat -p android -PpeerLab=true :app:assembleDebug :app:assembleDebugAndroidTest :app:testDebugUnitTest :app:lintDebug --max-workers=2 --offline
+./.tools/gradle-8.11.1/bin/gradle.bat -p android --stop
+./scripts/virtual-phones.ps1
+node.exe scripts/check-api.mjs
+npm.cmd audit
+npm.cmd test
+```
+
+The backend command from backend was `mvn.cmd -o "-Dmaven.repo.local=$PWD/../.tools/m2" -B verify`. All 30 backend tests and 16 Android wallet tests passed. Lint found zero errors and ten warnings. Both debug APKs passed v2 signature checks using the commands in [project status](../../PROJECT_STATUS.md). The browser workspaces passed six unit tests. npm reported zero known vulnerabilities in its dependency audit at the time of the run. This result does not cover the JVM dependencies or containers.
+
+All 16 emulator stages passed. Two allowances of ₹500 and ₹250 funded purchases of ₹150.75 and ₹310.25. The sender rejected an altered amount, cancelled a prompt, then confirmed the correct request. The test withheld the first receipt, restarted the sender and verified byte-identical QR recovery. Both sides parked the exchange. The receiver signed the second receipt but the driver never sent it to the payer. Both wallets restarted, the receiver synced the newest purchase first, and both apps completed queued reconciliation in the background. Matching sets of two journal confirmations and final balances of ₹4,539 and ₹5,461 were required.
+
+The Android lab passes only QR PNGs over ADB during exchange, with airplane mode enabled, network links disabled and no API port reverse mappings. The test signs through virtual Android credentials. Physical radio behavior, biometric sensors, hardware trust and live funds remain outside the test. Historical single-payment results are in the [first emulator report](virtual-phones.md).
+
+## Fresh requests, repeated requests and accounting
+
+Run these once with the signed simulation server active. They create 23 disposable users between them. The shared login/registration limit is 30 per minute. Wait for a new minute if other lab activity has consumed it.
+
+```powershell
+node.exe scripts/fresh-payments.mjs
+node.exe scripts/exchange-drill.mjs
+. ./scripts/local.ps1
+$driver = Get-ChildItem .tools/m2/org/postgresql/postgresql -Recurse -Filter "postgresql-*.jar" | Select-Object -First 1
+java.exe --class-path $driver.FullName scripts/AuditLedger.java
+```
+
+|Workload|Concurrency|Observed time|Checks|
+|---|---:|---|---|
+|120 fresh signed settlements|10 pairs|4.619 s for the transfer loop. Sync p50 126.42 ms, p95 410.14 ms|120 different journals. All 20 accounts returned to ₹5,000 with no open reserve.|
+|1,000 repeated sync requests|12 workers|6.11 s. Sync p50 57.2 ms, p95 150.4 ms|Three original journals, no duplicate debit, one competing claim blocked.|
+
+These are single local runs with other workloads present. Fresh loop timing includes authorizations and signatures but excludes account setup and final checks. The replay loop targets previously recorded decisions. Comparing their latencies does not establish a production throughput guarantee.
+
+After these workloads and the emulator run, the read-only database check counted 826 journals and 176 peer transfers across repeated tests. It found zero broken audit seals, inconsistent deliveries, pending deliveries, unbalanced journals, negative balances, erroneous releases, wrong counterparties, terminal-state errors or cross-mode accounts. Counts change when the tests run again.
+
+## Recovery and standby promotion
+
+```powershell
+./scripts/ledger-drill.ps1 -Transfers 1000 -Recovery
+```
+
+The test creates a dedicated project-local cluster with a random port, random password and an explicit data-directory check. It loads the migrations and synthetic SQL fixtures, shuts the cluster down immediately, verifies the recovered state, and starts an independent cold copy. Both checks preserved 1,000 committed transfers. An uncommitted journal was absent.
+
+Two additional cold bases copied from the stopped primary follow the same history. The primary posts one more transfer, creates a named restore point, posts another transfer and stops. The driver stages the retained WAL segments into the isolated copies. PostgreSQL stops at the named point with 1,001 transfers on one copy. The second copy replays through 1,002 transfers in standby mode. After promotion it still has 1,002 transfers. All checks include paired ledger entries and corresponding outbox obligations.
+
+This is a scripted, fenced promotion on one workstation using a bounded WAL archive. It does not measure live replication, automated disaster detection, network partitions or failover between hosts. Earlier attempts combined the separately booted verification copy with the primary's WAL or recycled a necessary segment. The driver now retains WAL and takes both bases from the unmodified primary. See the [PostgreSQL recovery reference](https://www.postgresql.org/docs/17/continuous-archiving.html) and [standby documentation](https://www.postgresql.org/docs/17/warm-standby.html).
+
+## Policy and state machine
+
+Run `java.exe --class-path backend/target/classes scripts/PolicyStudy.java` after Maven verification with the local Java environment loaded. See the [research draft](offline-acceptance.md) for the policy experiment, model, negative control and limits.

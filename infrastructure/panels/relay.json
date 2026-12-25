@@ -1,0 +1,188 @@
+{
+  "uid": "relay-health",
+  "title": "RELAY · Simulation operations",
+  "schemaVersion": 40,
+  "refresh": "10s",
+  "time": {
+    "from": "now-15m",
+    "to": "now"
+  },
+  "panels": [
+    {
+      "id": 1,
+      "title": "API requests per second",
+      "type": "timeseries",
+      "datasource": {
+        "type": "prometheus",
+        "uid": "relay-local"
+      },
+      "targets": [
+        {
+          "expr": "rate(relay_peer_requests_total[1m])",
+          "refId": "A",
+          "legendFormat": "API requests per second"
+        }
+      ],
+      "gridPos": {
+        "x": 0,
+        "y": 0,
+        "h": 8,
+        "w": 12
+      }
+    },
+    {
+      "id": 2,
+      "title": "Rejected requests per second",
+      "type": "timeseries",
+      "datasource": {
+        "type": "prometheus",
+        "uid": "relay-local"
+      },
+      "targets": [
+        {
+          "expr": "rate(relay_peer_rejections_total[1m])",
+          "refId": "A",
+          "legendFormat": "Rejected requests per second"
+        }
+      ],
+      "gridPos": {
+        "x": 12,
+        "y": 0,
+        "h": 8,
+        "w": 12
+      }
+    },
+    {
+      "id": 3,
+      "title": "Pending delivery",
+      "type": "timeseries",
+      "datasource": {
+        "type": "prometheus",
+        "uid": "relay-local"
+      },
+      "targets": [
+        {
+          "expr": "relay_outbox_pending",
+          "refId": "A",
+          "legendFormat": "Pending delivery"
+        }
+      ],
+      "gridPos": {
+        "x": 0,
+        "y": 8,
+        "h": 8,
+        "w": 12
+      }
+    },
+    {
+      "id": 4,
+      "title": "Oldest pending delivery (seconds)",
+      "type": "timeseries",
+      "datasource": {
+        "type": "prometheus",
+        "uid": "relay-local"
+      },
+      "targets": [
+        {
+          "expr": "relay_outbox_oldest_seconds",
+          "refId": "A",
+          "legendFormat": "Oldest pending delivery (seconds)"
+        }
+      ],
+      "gridPos": {
+        "x": 12,
+        "y": 8,
+        "h": 8,
+        "w": 12
+      }
+    },
+    {
+      "id": 5,
+      "title": "Quarantined keys",
+      "type": "timeseries",
+      "datasource": {
+        "type": "prometheus",
+        "uid": "relay-local"
+      },
+      "targets": [
+        {
+          "expr": "relay_quarantined_keys",
+          "refId": "A",
+          "legendFormat": "Quarantined keys"
+        }
+      ],
+      "gridPos": {
+        "x": 0,
+        "y": 16,
+        "h": 8,
+        "w": 12
+      }
+    },
+    {
+      "id": 6,
+      "title": "Database sessions waiting for locks",
+      "type": "timeseries",
+      "datasource": {
+        "type": "prometheus",
+        "uid": "relay-local"
+      },
+      "targets": [
+        {
+          "expr": "relay_db_lock_waiters",
+          "refId": "A",
+          "legendFormat": "Database sessions waiting for locks"
+        }
+      ],
+      "gridPos": {
+        "x": 12,
+        "y": 16,
+        "h": 8,
+        "w": 12
+      }
+    },
+    {
+      "id": 7,
+      "title": "Committed deliveries",
+      "type": "timeseries",
+      "datasource": {
+        "type": "prometheus",
+        "uid": "relay-local"
+      },
+      "targets": [
+        {
+          "expr": "relay_decisions_delivered_total",
+          "refId": "A",
+          "legendFormat": "Committed deliveries"
+        }
+      ],
+      "gridPos": {
+        "x": 0,
+        "y": 24,
+        "h": 8,
+        "w": 12
+      }
+    },
+    {
+      "id": 8,
+      "title": "Mean API duration (ms)",
+      "type": "timeseries",
+      "datasource": {
+        "type": "prometheus",
+        "uid": "relay-local"
+      },
+      "targets": [
+        {
+          "expr": "1000 * rate(relay_peer_seconds_total[1m]) / clamp_min(rate(relay_peer_requests_total[1m]), 0.00001)",
+          "refId": "A",
+          "legendFormat": "Mean API duration (ms)"
+        }
+      ],
+      "gridPos": {
+        "x": 12,
+        "y": 24,
+        "h": 8,
+        "w": 12
+      }
+    }
+  ]
+}

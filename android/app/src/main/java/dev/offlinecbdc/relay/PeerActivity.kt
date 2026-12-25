@@ -60,7 +60,12 @@ class PeerActivity:ComponentActivity() {
         }}
     }
     private fun stopRadio(){ if(Build.VERSION.SDK_INT>=31) radio?.stop();radioStatus="" }
-    override fun onStop(){stopRadio();super.onStop()}
+    override fun onStart(){super.onStart();vm.foreground()}
+    override fun onStop(){
+        stopRadio()
+        if(!prompting && !isFinishing && !isChangingConfigurations)vm.background()
+        super.onStop()
+    }
     internal fun cancelSigning(){prompt?.cancel()}
     override fun onDestroy(){cancelSigning();if(Build.VERSION.SDK_INT>=31) radio?.close();super.onDestroy()}
 
@@ -68,6 +73,7 @@ class PeerActivity:ComponentActivity() {
         if(vm.busy||prompting)return
         stopRadio()
         try {
+            val approval=Approval(vm.reviewState(),SystemClock.elapsedRealtime())
             val operation=BiometricPrompt.CryptoObject(vm.prepareSignature())
             val dialog=BiometricPrompt.Builder(this).setTitle(label).setSubtitle("RELAY · Simulation only")
                 .setAllowedAuthenticators(Authenticators.BIOMETRIC_STRONG or Authenticators.DEVICE_CREDENTIAL).build()
@@ -75,12 +81,22 @@ class PeerActivity:ComponentActivity() {
             prompt=signal;prompting=true
             dialog.authenticate(operation,signal,mainExecutor,object:BiometricPrompt.AuthenticationCallback(){
                 override fun onAuthenticationError(code:Int,message:CharSequence) {
+                    if(prompt!==signal)return
+                    prompt=null
                     prompting=false
                     vm.notice="Not signed. $message"
                 }
                 override fun onAuthenticationSucceeded(result:BiometricPrompt.AuthenticationResult) {
+                    if(prompt!==signal)return
+                    prompt=null
                     prompting=false
-                    if(!isDestroyed && !isFinishing) result.cryptoObject?.signature?.let(action)
+                    if(isDestroyed || isFinishing)return
+                    if(signal.isCanceled || vm.busy || result.cryptoObject?.signature!==operation.signature ||
+                        !approval.consume(vm.reviewState(),SystemClock.elapsedRealtime())) {
+                        vm.notice="Not signed. Review the transaction again."
+                        return
+                    }
+                    action(requireNotNull(operation.signature))
                 }
             })
         }catch(_:Exception){ prompting=false;vm.notice="Secure signing unavailable. Check the screen lock and device credentials." }

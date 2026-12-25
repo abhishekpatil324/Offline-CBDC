@@ -21,6 +21,15 @@ class PeerApi {
     record Proof(@NotBlank @Size(max=512) String proof, UUID nonce, @Size(max=8) List<@NotBlank @Size(max=8192) String> chain) {}
     record Renew(@NotNull UUID nonce,@NotBlank @Size(max=512) String proof) {}
     record Check(@NotNull UUID nonce, UUID grant) {}
+    record Rotation(@NotNull UUID successor,@NotNull UUID nonce,
+        @NotBlank @Size(max=320) String retire,@NotBlank @Size(max=320) String activate) {}
+    @PostMapping("/devices/{id}/rotate") Map<String,Boolean> rotate(@AuthenticationPrincipal UUID owner,
+            @PathVariable UUID id,@Valid @RequestBody Rotation change) {
+        return observe(owner,id,()->{
+            control.rotate(owner,id,change);
+            return Map.of("rotated",true);
+        });
+    }
     private <T> T observe(UUID owner,UUID ref,java.util.function.Supplier<T> action) {
         try {return action.get();}
         catch(IllegalArgumentException ex){ watch.denied(owner,ref,ex.getMessage()); throw ex; }

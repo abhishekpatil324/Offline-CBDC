@@ -53,11 +53,21 @@ public class AuditLedger {
             long crossMode=count(db,"""
                 select count(*) from users u join ledger_accounts a on u.id=a.owner where u.mode<>'SIMULATION'
                 """);
+            long brokenSeals=count(db,"select count(*) from peer_broken_seals");
+            long badDelivery=count(db,"""
+                select count(*) from peer_final f left join peer_outbox o using(journal)
+                left join peer_delivery d using(journal)
+                where o.journal is null or (o.delivered is null)<>(d.journal is null)
+                    or d.outcome<>f.outcome
+                """);
+            long pending=count(db,"select count(*) from peer_outbox where delivered is null");
+            System.out.printf("Broken audit seals %d, inconsistent deliveries %d, pending deliveries %d%n",
+                brokenSeals,badDelivery,pending);
             db.rollback();
             System.out.printf("Journals %d, peer transfers %d, unbalanced %d, negative balances %d, "+
                 "incorrect hold releases %d, incorrect counterparties %d, terminal errors %d, cross-mode accounts %d%n",
                 journals,posts,unbalanced,negative,invalidHolds,wrongOwner,terminalErrors,crossMode);
-            if(unbalanced+negative+invalidHolds+wrongOwner+terminalErrors+crossMode!=0)
+            if(unbalanced+negative+invalidHolds+wrongOwner+terminalErrors+crossMode+brokenSeals+badDelivery!=0)
                 throw new IllegalStateException("Ledger audit failed");
         }
     }

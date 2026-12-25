@@ -14,7 +14,8 @@ data class PhoneState(
     val request:String="", val payment:String="", val ack:String="", val spent:Set<String> = emptySet(),
     val last:String="", val queued:List<Exchange> = emptyList(), val extra:List<String> = emptyList(),
     val history:List<String> = emptyList(), val clock:ClockAnchor=ClockAnchor(), val revoked:Boolean=false,
-    val keyName:String="relay.peer.signing.v1", val archived:List<String> = emptyList()
+    val keyName:String="relay.peer.signing.v1", val archived:List<String> = emptyList(),
+    val acceptedGrants:Map<String,Long> = emptyMap()
 ) {
     val root get()=Proof.key(issuer)
     val purchase get()=request.split('.')[1]
@@ -53,6 +54,7 @@ data class PhoneState(
     }
 
     fun serialize():String=JSONObject().apply {
+        put("acceptedGrants",JSONObject(acceptedGrants))
         put("queue",JSONArray().apply{queued.forEach{put(it.json())}})
         put("extra",JSONArray(extra));put("history",JSONArray(history));put("archived",JSONArray(archived))
         put("epoch",clock.epoch);put("elapsed",clock.elapsed);put("boot",clock.boot)
@@ -74,7 +76,8 @@ data class PhoneState(
                 getString("spent").split(',').filter { it.isNotEmpty() }.toSet(),getString("last"),
                 optJSONArray("queue")?.let { a->List(a.length()){Exchange.parse(a.getJSONObject(it))} }.orEmpty(),
                 strings("extra"),strings("history"),ClockAnchor(optLong("epoch"),optLong("elapsed"),optInt("boot",-1)),
-                optBoolean("revoked"),optString("keyName","relay.peer.signing.v1"),strings("archived"))
+                optBoolean("revoked"),optString("keyName","relay.peer.signing.v1"),strings("archived"),
+                optJSONObject("acceptedGrants")?.let { obj->obj.keys().asSequence().associateWith { obj.getLong(it) } }.orEmpty())
         }
     }
 
@@ -111,13 +114,18 @@ data class PhoneState(
     fun reviewPayment(frame:String,now:Long):Proof.Payment {
         require(!revoked && receiver && pending && payment.isEmpty() && purchase !in spent)
         require(Proof.request(request,root,now).receiver().id()==device)
-        return Proof.payment(request,frame,root,now)
+        val payment=Proof.payment(request,frame,root,now)
+        val id=payment.grant().id().toString()
+        require(id !in acceptedGrants && queued.none { it.grantId==id })
+        return payment
     }
     fun accept(frame:String,now:Long,signer:Signature):PhoneState {
-        reviewPayment(frame,now)
+        val grant=reviewPayment(frame,now).grant()
+        val seen=acceptedGrants.filterValues { it+120>now }
+        require(seen.size<4096)
         val receipt=Proof.sign(Proof.receiptBody(frame,now),signer)
         Proof.receipt(request,frame,receipt,root,now)
-        return copy(payment=frame,ack=receipt)
+        return copy(payment=frame,ack=receipt,acceptedGrants=seen+(grant.id().toString() to grant.expires()))
     }
     fun acknowledge(frame:String,now:Long):PhoneState {
         require(!receiver && pending && payment.isNotEmpty() && (ack.isEmpty()||ack==frame))

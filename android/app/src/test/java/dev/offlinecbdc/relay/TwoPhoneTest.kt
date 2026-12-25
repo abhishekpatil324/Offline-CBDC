@@ -101,6 +101,55 @@ class TwoPhoneTest {
         assertThrows(IllegalArgumentException::class.java){payer.copy(revoked=true).pay(one.request,now+72000,signer(sender))}
     }
 
+    @Test fun credentialApprovalIsSingleUseAndBindsTheReview() {
+        val original=ReviewState(10,"first","Pay seller · ₹11.00",25000,"issuer")
+        for(changed in listOf(original.copy(revision=11),original.copy(wire="other"),
+            original.copy(review="Pay other"),original.copy(limit=50000),original.copy(issuer="other"))) {
+            val gate=Approval(original,10)
+            assertFalse(gate.consume(changed,11))
+            assertFalse(gate.consume(original,12))
+        }
+        val valid=Approval(original,10)
+        assertTrue(valid.consume(original,11))
+        assertFalse(valid.consume(original,12))
+        assertFalse(Approval(original,10).consume(original,90010))
+        assertFalse(Approval(original,10).consume(original,9))
+        assertThrows(IllegalStateException::class.java){SnapshotGuard.verify(1,-1)}
+        SnapshotGuard.verify(0,-1)
+    }
+
+    @Test fun sameReceiverBlocksCopiedAllowanceBeforeAndAfterReconciliation() {
+        val first=shop.receive(500,now,signer(receiver))
+        val payment=payer.pay(first.request,now,signer(sender))
+        val accepted=reboot(first.accept(payment.payment,now,signer(receiver)))
+        val id=UUID.randomUUID()
+        val hash=Proof.hash(payment.payment)
+        val posted=JSONObject().put("purchase",first.purchase).put("paise",500).put("paymentHash",hash)
+            .put("id",id.toString()).put("receipt",accepted.ack)
+            .put("proof",issued(Proof.postedBody(id,UUID.fromString(first.purchase),500,hash,accepted.ack)))
+        for(saved in listOf(accepted.park(),accepted.posted(posted))) {
+            val next=reboot(saved).receive(900,now+5,signer(receiver))
+            val duplicate=payer.pay(next.request,now+6,signer(sender))
+            assertThrows(IllegalArgumentException::class.java){next.reviewPayment(duplicate.payment,now+7)}
+        }
+    }
+
+    @Test fun extendedDisconnectionUsesSignedClockAndAgingBoundaries() {
+        val clock=ClockAnchor(now,100,7)
+        for(age in listOf(0L,43199L,43200L,71999L,72000L,86399L)){
+            val at=clock.checked(now+age,100+age,7)
+            val max=when { age<43200 -> 50000L; age<72000 -> 25000L; else -> 10000L }
+            val invoice=shop.receive(max,at,signer(receiver))
+            val paid=reboot(payer).pay(invoice.request,at,signer(sender))
+            assertEquals(max,invoice.accept(paid.payment,at,signer(receiver)).active.paise)
+            if(max<50000) {
+                val over=shop.receive(max+1,at,signer(receiver))
+                assertThrows(IllegalArgumentException::class.java){payer.pay(over.request,at,signer(sender))}
+            }
+        }
+        assertThrows(ClockRejected::class.java){clock.checked(now+86400,86500,7)}
+    }
+
     @Test fun encryptedSnapshotRejectsModificationAndWrongRevision() {
         val data=SnapshotCipher.encrypt(storage,payer)
         assertFalse(data.contentEquals(SnapshotCipher.encrypt(storage,payer)))

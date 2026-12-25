@@ -1,34 +1,7 @@
-// Synthetic accounts only. Never send test evidence to a non-local destination.
+// Synthetic accounts only. The shared fixture uses loopback and refuses redirects.
 import assert from 'node:assert/strict'
-import {generateKeyPairSync,createHash,randomUUID,sign,verify,createPublicKey} from 'node:crypto'
-
-const base='http://127.0.0.1:8080/api/'
-const hash=text=>createHash('sha256').update(text).digest('base64url')
-const epoch=()=>Math.floor(Date.now()/1000)
-async function call(route,token,data,expected=200) {
-  const response=await fetch(base+route,{method:data?'POST':'GET',redirect:'error',signal:AbortSignal.timeout(30000),
-    headers:{'Content-Type':'application/json',...(token?{Authorization:'Bearer '+token}:{})},
-    body:data?JSON.stringify(data):undefined})
-  const result=await response.json()
-  assert.equal(response.status,expected,route+' '+(result.error??response.status))
-  return result
-}
-assert.equal((await call('mode')).mode,'SIMULATION')
-async function enroll(){
-  const username='t_'+randomUUID().replaceAll('-','')
-  const {token}=await call('register',null,{username,password:randomUUID()})
-  const request=(route,data,expected)=>call('peer/'+route,token,data,expected)
-  const {issuer}=await request('issuer')
-  const {privateKey,publicKey}=generateKeyPairSync('ec',{namedCurve:'prime256v1'})
-  const device=randomUUID()
-  const signed=(...fields)=>{
-    const body=fields.join('.')
-    return body+'.'+sign('sha256',Buffer.from(body),privateKey).toString('base64url')
-  }
-  const proof=signed('E1',device,username,publicKey.export({format:'der',type:'spki'}).toString('base64url'),hash(issuer))
-  const {certificate}=await request('devices',{proof})
-  return {issuer,device,signed,certificate,request,logout:()=>call('logout',token,{})}
-}
+import {randomUUID,verify,createPublicKey} from 'node:crypto'
+import {enroll,hash,epoch} from './peer-fixture.mjs'
 const sender=await enroll(), receiver=await enroll(), alternate=await enroll()
 assert.equal(sender.issuer,receiver.issuer)
 const root=createPublicKey({key:Buffer.from(sender.issuer,'base64url'),type:'spki',format:'der'})

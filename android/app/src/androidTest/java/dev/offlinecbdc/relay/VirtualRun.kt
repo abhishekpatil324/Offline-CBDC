@@ -92,12 +92,20 @@ class VirtualRun:Instrumentation() {
                     check(wallet.fingerprint==args.getString("issuer"))
                     if(current.cert.isEmpty())confirm("Enroll virtual wallet",wallet::enroll){current.cert.isNotEmpty()}
                     if(step=="sender" && current.grants.isEmpty())confirm("Reserve 500 test rupees",{wallet.hold(it)}){current.grants.size==1}
-                    check(wallet.balance==if(step=="sender")450000L else 500000L)
+                    if(step=="sender" && current.grants.size==1)confirm("Reserve 250 test rupees",{wallet.hold(it)}){current.grants.size==2}
+                    check(wallet.balance==if(step=="sender")425000L else 500000L)
                     main { wallet.logout() }
                     until("logout"){!wallet.connected}
                 }
-                "request" -> {
-                    if(!current.pending)confirm("Request 150.75 test rupees",{wallet.request(15075,it)}){current.pending}
+                "park" -> {
+                    check(current.ack.isNotEmpty())
+                    main { wallet.park() }
+                    until("parked"){!current.pending && current.queued.size==1}
+                }
+                "request","nextRequest" -> {
+                    val amount=if(step=="request")15075L else 31025L
+                    check(!current.pending)
+                    confirm("Request "+rupees(amount),{wallet.request(amount,it)}){current.pending}
                     check(current.receiver && current.payment.isEmpty())
                     emit()
                 }
@@ -105,7 +113,7 @@ class VirtualRun:Instrumentation() {
                     val before=current
                     scan(alter=true)
                     until("reject changed amount"){wallet.notice.startsWith("Invalid")}
-                    check(current==before && wallet.review.isEmpty() && current.grants.size==1)
+                    check(current==before && wallet.review.isEmpty() && current.grants.size==2)
                 }
                 "cancel" -> {
                     val before=current
@@ -115,18 +123,20 @@ class VirtualRun:Instrumentation() {
                     until("prompt"){!activity.hasWindowFocus()}
                     main { activity.cancelSigning() }
                     until("cancelled"){wallet.notice.startsWith("Not signed")}
-                    check(current==before && current.payment.isEmpty() && current.grants.size==1)
+                    check(current==before && current.payment.isEmpty() && current.grants.size==2)
                 }
-                "pay","accept" -> {
-                    if(current.payment.isEmpty()){
-                        scan()
-                        until("review"){wallet.review.isNotEmpty()}
-                        check(wallet.review.endsWith("150.75"))
-                        confirm(wallet.review,wallet::authorize){current.payment.isNotEmpty()}
-                    }
-                    check(current.receiver==(step=="accept"))
-                    check(current.active.paise==15075L)
-                    if(step=="pay")check(current.grants.isEmpty())
+                "pay","accept","nextPay","nextAccept" -> {
+                    val second=step.startsWith("next")
+                    val amount=if(second)31025L else 15075L
+                    check(current.payment.isEmpty() && current.queued.size==if(second)1 else 0)
+                    scan()
+                    until("review"){wallet.review.isNotEmpty()}
+                    check(wallet.review.endsWith(rupees(amount)))
+                    confirm(wallet.review,wallet::authorize){current.payment.isNotEmpty()}
+                    check(current.receiver==(step=="accept" || step=="nextAccept"))
+                    check(current.active.paise==amount)
+                    if(!current.receiver)check(current.grants.size==if(second)0 else 1)
+                    if(second)check(current.work.map { it.grantId }.distinct().size==2)
                     emit()
                 }
                 "receipt" -> {
@@ -140,10 +150,20 @@ class VirtualRun:Instrumentation() {
                 }
                 "syncSender","syncReceiver" -> {
                     login()
-                    if(current.pending)main{wallet.sync()}
-                    until("settlement"){!current.pending && current.last.startsWith("Settled")}
-                    check(wallet.balance==if(step=="syncSender")484925L else 515075L)
-                    result.putString("journal",PeerProof.hash(current.last))
+                    check(current.work.size==2)
+                    val latest=current.purchase
+                    if(step=="syncSender")check(current.ack.isEmpty())
+                    // Reconnect the receiver first. Settle the newest purchase first.
+                    if(step=="syncReceiver"){
+                        main { wallet.sync() }
+                        until("first settlement"){current.work.size==1 && current.last.contains(latest)}
+                    }
+                    main { check(activity.moveTaskToBack(true)) }
+                    until("background drain"){!activity.hasWindowFocus() && current.work.isEmpty()}
+                    check(wallet.balance==if(step=="syncSender")453900L else 546100L)
+                    val settled=current.history.filter { it.startsWith("Settled") }.distinct().sorted()
+                    check(settled.size==2 && current.spent.size==2)
+                    result.putString("journal",PeerProof.hash(settled.joinToString("|")))
                     main { wallet.logout() }
                     until("logout"){!wallet.connected}
                 }

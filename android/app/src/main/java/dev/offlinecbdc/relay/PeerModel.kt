@@ -50,7 +50,25 @@ class PeerModel(app:Application):AndroidViewModel(app) {
     init { run { state=withContext(Dispatchers.IO){vault.load()} } }
     override fun onCleared() { session=""; vault.close() }
 
+    internal fun reviewState()=ReviewState(state!!.version,candidate,review,limit,publicRoot)
     fun prepareSignature():Signature=vault.signingOperation(state!!.keyName)
+
+    // A short, best-effort drain of existing signatures. No persistent bearer or signing in background.
+    private var drain:Job?=null
+    internal fun foreground(){ drain?.cancel(); drain=null }
+    internal fun background(){
+        foreground()
+        if(!connected || review.isNotEmpty() || state?.work.isNullOrEmpty())return
+        val lock=getApplication<Application>().getSystemService(android.app.KeyguardManager::class.java)
+        drain=viewModelScope.launch {
+            val deadline=ticks()+120
+            while(isActive && connected && ticks()<deadline && review.isEmpty()){
+                delay(retryDelay ?: break)
+                if(ticks()>=deadline || lock.isDeviceLocked)break
+                retryIfIdle()
+            }
+        }
+    }
     fun dismissReview() { candidate="";review="" }
 
     private fun run(quiet:Boolean=false,op:suspend ()->Unit) {
@@ -136,15 +154,24 @@ class PeerModel(app:Application):AndroidViewModel(app) {
         // Persist revocation before fetching optional details.
         val revoked=w.revoked || stamp.status=="REVOKED"
         val retained=if(revoked && w.hold.isNotEmpty())(listOf(w.hold)+w.archived).take(50) else w.archived
-        save(w.copy(clock=anchor,revoked=revoked,hold=if(revoked)"" else w.hold,archived=retained))
+        // Invalidate the old anchor until every cached grant has been checked. A partial
+        // refresh must never re-enable a stale grant after a restart or rollback.
+        save(w.copy(clock=ClockAnchor(),revoked=revoked,hold=if(revoked)"" else w.hold,archived=retained))
         w=state!!
         val valid=mutableListOf<String>()
         for(token in w.grants) {
             val status=withContext(Dispatchers.IO){client.checkpoint(w,token.split('.')[1])}.status
-            if(status=="OPEN") valid.add(token)
-            else if(status=="UNKNOWN")throw IllegalArgumentException()
+            when(status) {
+                "OPEN" -> valid.add(token)
+                "REVOKED" -> {
+                    save(w.withGrants(emptyList()).copy(revoked=true))
+                    return
+                }
+                "EXPIRED","SETTLED","CLOSED" -> Unit
+                else -> throw IllegalArgumentException()
+            }
         }
-        if(valid!=w.grants)save(w.withGrants(valid))
+        save(w.withGrants(valid).copy(clock=anchor))
     }
     fun refresh()=run { refreshTrust() }
     fun park()=run { save(state!!.park()) }
@@ -203,6 +230,7 @@ class PeerModel(app:Application):AndroidViewModel(app) {
             api("peer/holds",JSONObject().put("id",id).put("paise",size)
                 .put("device",w.device.toString()).put("proof",w.hold)).getString("grant")
         } catch(e:Rejected) {
+            if(e.code=="KEY_QUARANTINED")refreshTrust()
             if(e.code in setOf("VELOCITY_LIMIT","RISK_HOLD","REDUCED_LIMIT","OUTSTANDING_GRANT","DEVICE_DENIED","INSUFFICIENT_FUNDS") &&
                 withContext(Dispatchers.IO){client.checkpoint(w,id)}.status=="UNKNOWN") save(w.copy(hold=""))
             throw e

@@ -57,6 +57,8 @@ Replace the example with the public simulation issuer fingerprint printed on sta
 
 The test runs the wallet activity, state machine, Android system credential prompt, Android Keystore, Room, QR encoding and decoding, and HTTPS reconciliation. The host copies PNGs between guests over ADB. It checks the QR bytes and purchase identity across process restarts. Airplane mode is enabled with Wi-Fi and mobile data disabled. The server port mappings are removed for the exchange. The host still has a debugging channel to each guest. This does not exercise a physical camera, a Bluetooth radio, a fingerprint sensor or hardware-backed key storage.
 
+The [current acceptance run](../research/milestones.md) queues two purchases. It delays the first receipt, loses the second one, then verifies both journals and balances after reconnecting. The manual one-transfer procedure below is still useful for a first physical-device check.
+
 ## Prepare two phones
 
 Use two trusted USB test phones with screen locks, Android 11 or later and disposable accounts. BLE sharing requires Android 12+, compatible hardware, Bluetooth enabled, Nearby Devices permission and support for secure LE L2CAP sockets and advertising. QR works independently of Bluetooth.
@@ -92,7 +94,7 @@ The helper installs the debug APK with app data retained and reverses only TCP p
 
 Record device models, Android versions, transport direction, interruption point, purchase ID, journal ID and the before/after simulated balances privately. Keep identifiers and raw proofs out of public reports.
 
-Automatic checks start after eight seconds with the lab in the foreground and an active session. Network failures and a missing receipt double the wait up to two minutes. Invalid evidence and conflicting claims stop retries. Starting a fresh session resumes checks with the same encrypted evidence. The app does not store a login token on disk or run unattended background reconciliation.
+Automatic checks start after eight seconds with the lab in the foreground and an active session. Network failures and a missing receipt double the wait up to two minutes. Invalid evidence and conflicting claims stop retries. If the activity moves to the background, an unlocked, signed-in app may continue checking existing signed evidence for up to two minutes while its process survives. It never signs new payments in the background or stores login tokens on disk. Reopen the app and sign in to resume after a process stop.
 
 ## Multiple payments and recovery
 
@@ -144,6 +146,7 @@ Bearer authentication scopes all routes below. POST bodies require Content-Lengt
 |POST peer/devices/{id}/revoke|Revoke an owned device and invalidate all owner sessions|
 |POST peer/devices/{id}/challenge|Obtain a one-time enrollment or renewal challenge|
 |POST peer/devices/{id}/renew|Renew a device certificate using its current key|
+|POST peer/devices/{id}/rotate|Retire an old key after dual approval by both enrolled keys. See the [review](../security/assessment.md).|
 |POST peer/devices/{id}/checkpoint|Verify signed time, revocation and optional grant status|
 |GET peer/operations|Read owner-scoped integrity checks, events, limits, holds and transfers|
 |POST peer/disputes/{id}|Flag an owned hold or a confirmed purchase for review|

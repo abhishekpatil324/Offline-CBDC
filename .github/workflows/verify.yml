@@ -1,0 +1,79 @@
+name: RELAY verification
+on:
+  pull_request:
+  push:
+    branches: [main]
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  ledger:
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-java@d1374f8ac74474200d16ef8ecee22c7ae7a51880 # v6.3.0
+        with:
+          distribution: temurin
+          java-version: '21'
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: '24'
+      - name: Verify with a disposable loopback database
+        shell: bash
+        run: |
+          set -euo pipefail
+          export RELAY_DB_PASSWORD="$(openssl rand -hex 32)"
+          echo "::add-mask::$RELAY_DB_PASSWORD"
+          export POSTGRES_PASSWORD="$RELAY_DB_PASSWORD"
+          docker compose -p relayverify -f infrastructure/compose.yaml up -d --wait db
+          trap 'docker compose -p relayverify -f infrastructure/compose.yaml down -v' EXIT
+          (cd backend && bash mvnw -B verify)
+          java --class-path backend/target/classes scripts/PolicyStudy.java
+          java -jar backend/target/relay-0.1.0-SNAPSHOT.jar > backend/target/verify.log 2>&1 &
+          curl --noproxy '*' --fail --retry 30 --retry-connrefused --retry-delay 2 http://127.0.0.1:8080/api/mode
+          node scripts/check-api.mjs
+          kill "$!"
+      - name: Deploy and check the isolated simulation on the runner
+        shell: bash
+        run: |
+          set -euo pipefail
+          export RELAY_DB_PASSWORD="$(openssl rand -hex 32)"
+          export RELAY_GRAFANA_PASSWORD="$(openssl rand -hex 32)"
+          echo "::add-mask::$RELAY_DB_PASSWORD"
+          echo "::add-mask::$RELAY_GRAFANA_PASSWORD"
+          trap 'docker compose -p relayci -f infrastructure/lab.yaml down -v' EXIT
+          docker compose -p relayci -f infrastructure/lab.yaml up -d --build --wait --wait-timeout 180
+          docker compose -p relayci -f infrastructure/lab.yaml exec -T api wget -qO- http://127.0.0.1:8080/api/mode | grep SIMULATION
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: simulation-openapi
+          path: backend/target/simulation-openapi.json
+          if-no-files-found: error
+  wallet:
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-java@d1374f8ac74474200d16ef8ecee22c7ae7a51880
+        with:
+          distribution: temurin
+          java-version: '21'
+      - name: Compile the test APK and run wallet tests without a local issuer
+        run: cd android && ./gradlew --no-daemon :app:testDebugUnitTest :app:assembleDebugAndroidTest :app:assembleDebug :app:lintDebug
+  dependencies:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce
+        with:
+          node-version: '24'
+      - run: npm audit --audit-level=high
+      - run: npm ci --ignore-scripts && npm test

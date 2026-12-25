@@ -39,6 +39,7 @@ class Accounts {
     private final Optional<Simulation> simulation;
     private final BCryptPasswordEncoder passwords=new BCryptPasswordEncoder(11);
     private final SecureRandom random=new SecureRandom();
+    private final String dummyHash=passwords.encode(UUID.randomUUID().toString());
 
     Accounts(JdbcTemplate db, @Value("${relay.mode}") String mode, Optional<Simulation> simulation) {
         this.db=db;
@@ -56,7 +57,8 @@ class Accounts {
 
     Map<String,String> login(Api.Credentials c) {
         var users=db.queryForList("select id,password_hash from users where mode=? and username=?",mode,c.username());
-        if (users.isEmpty() || !passwords.matches(c.password(),(String)users.getFirst().get("password_hash")))
+        String hash=users.isEmpty()?dummyHash:(String)users.getFirst().get("password_hash");
+        if (!passwords.matches(c.password(),hash) || users.isEmpty())
             throw new IllegalArgumentException("BAD_LOGIN");
         return session((UUID)users.getFirst().get("id"));
     }

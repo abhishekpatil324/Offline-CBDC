@@ -46,12 +46,57 @@ class PeerControl {
         var r=rows.getFirst();
         trust.recheck((String)r.get("app_digest"),(String)r.get("root_digest"),(String)r.get("serials"),(long)r.get("valid_until"));
     }
+    void checkIssuance(UUID device) {
+        check(!db.queryForObject("select exists(select from peer_quarantine where device=?)",Boolean.class,device),
+            "KEY_QUARANTINED");
+    }
+
+    // Rotate to an independently enrolled successor. Both devices sign the same challenge.
+    // Only a matching retry may recover the result without consuming another nonce.
+    void rotate(UUID owner,UUID previous,PeerApi.Rotation change) {
+        ledger.lock(owner);
+        UUID next=change.successor();
+        check(!previous.equals(next),"DEVICE_DENIED");
+        var rows=db.queryForList("""
+            select id,public_key,revoked,expires from peer_devices
+            where owner=? and id in (?,?) order by id for update
+            """,owner,previous,next);
+        check(rows.size()==2,"DEVICE_DENIED");
+        String intent=rotation(previous,next,change.nonce(),issuer.encoded());
+        String evidence=hash(change.retire()+"|"+change.activate());
+        var prior=db.queryForList("select * from peer_rotations where previous=?",previous);
+        if(!prior.isEmpty()) {
+            var record=prior.getFirst();
+            check(next.equals(record.get("successor")) && change.nonce().equals(record.get("nonce"))
+                && evidence.equals(record.get("evidence_hash")),"KEY_REUSED");
+            return;
+        }
+        consume(owner,previous,change.nonce());
+        for(var row:rows){
+            UUID id=(UUID)row.get("id");
+            check(!(boolean)row.get("revoked") && (long)row.get("expires")>now(),"DEVICE_DENIED");
+            checkTrust(id);
+            if(next.equals(id))checkIssuance(id);
+            String proof=previous.equals(id)?change.retire():change.activate();
+            var signer=key((String)row.get("public_key"));
+            verifyRotation(proof,intent,signer);
+        }
+        check(!db.queryForObject("select exists(select from peer_open where device=?)",Boolean.class,previous),"OUTSTANDING_GRANT");
+        db.update("insert into peer_rotations(previous,successor,nonce,evidence_hash) values(?,?,?,?)",
+            previous,next,change.nonce(),evidence);
+        db.update("update peer_devices set revoked=true where id=?",previous);
+        db.update("delete from sessions where owner=?",owner);
+        watch.record(owner,"KEY_RETIRED",previous,false,null);
+        watch.record(owner,"KEY_ACTIVATED",next,false,null);
+    }
+
     Map<String,String> renew(UUID owner,UUID id,PeerApi.Renew input) {
         ledger.lock(owner);
         var rows=db.queryForList("select * from peer_devices where id=? and owner=? and not revoked",id,owner);
         check(!rows.isEmpty(),"DEVICE_DENIED");
         var row=rows.getFirst();
         checkTrust(id);
+        checkIssuance(id);
         consume(owner,id,input.nonce());
         var pub=key((String)row.get("public_key"));
         verifyRenewal(input.proof(),renewal(id,input.nonce(),(String)row.get("certificate")),pub);
@@ -62,7 +107,7 @@ class PeerControl {
         watch.record(owner,"RENEWED",id,false,null);
         return Map.of("certificate",cert);
     }
-    record Policy(long limit,String reason,int active,int recent) {}
+    record Policy(long limit,String reason,int active,int recent,int exposureScore) {}
     Policy policy(UUID owner) {
         var stats=db.queryForMap("""
             select count(*) n,count(*) filter(where expires<=?) expired from peer_open where owner=?
@@ -75,7 +120,8 @@ class PeerControl {
         boolean blocked=watch.frozen(owner) || ((Number)stats.get("expired")).longValue()>0;
         long limit=PeerLimits.reserve(open,recent,blocked);
         return new Policy(limit,blocked?"RISK_HOLD":recent>=6?"VELOCITY_LIMIT":open>=PeerLimits.MAX_OPEN?
-            "OUTSTANDING_GRANT":limit<CAP?"REDUCED_LIMIT":"STANDARD",open,recent);
+            "OUTSTANDING_GRANT":limit<CAP?"REDUCED_LIMIT":"STANDARD",open,recent,
+            PeerLimits.exposure(open,recent,blocked));
     }
 
     Map<String,Object> checkpoint(UUID owner,UUID device,UUID nonce,UUID grant) {
@@ -90,7 +136,8 @@ class PeerControl {
             state=rows.isEmpty()?"UNKNOWN":(String)rows.getFirst().get("state");
         }
         boolean revoked=Boolean.TRUE.equals(db.queryForObject("""
-            select exists(select from peer_devices where id=? and owner=? and revoked)
+            select exists(select from peer_devices d where id=? and owner=? and
+                (revoked or exists(select from peer_quarantine q where q.device=d.id)))
             """,Boolean.class,device,owner));
         if(revoked && !Set.of("CLOSED","SETTLED").contains(state)) state="REVOKED";
         long t=now();
@@ -114,6 +161,7 @@ class PeerControl {
             select exists(select from peer_events e left join peer_reviews r on r.event=e.id
             where e.owner=? and e.kind='DISPUTE' and e.reference=? and r.event is null)
             """,Boolean.class,owner,grant),"OPEN_DISPUTE");
+        LabTelemetry.link(db);
         UUID journal=ledger.post(owner,"PEER_CLOSE",grant,"RESERVED","AVAILABLE",(long)rows.getFirst().get("paise"));
         watch.record(owner,"CLOSED",grant,false,null);
         return journal;
@@ -133,7 +181,8 @@ class PeerControl {
         ledger.lock(owner);
         check(db.queryForObject("select exists(select from peer_events where owner=? and id=? and review)",
             Boolean.class,owner,event),"UNKNOWN_REVIEW");
-        db.update("insert into peer_reviews(event,decision) values(?,'ACKNOWLEDGED') on conflict do nothing",event);
+        if(db.update("insert into peer_reviews(event,decision) values(?,'ACKNOWLEDGED') on conflict do nothing",event)==1)
+            watch.record(owner,"ACKNOWLEDGED",db.queryForObject("select reference from peer_events where id=?",UUID.class,event),false,null);
     }
     Map<String,Object> operations(UUID owner) {
         ledger.lock(owner);

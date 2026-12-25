@@ -1,0 +1,73 @@
+name: relay-lab
+# Four services share one isolated loopback namespace. There are no published ports.
+services:
+  db:
+    image: postgres:17-alpine@sha256:84962f84a57fd2e6333de040999ad81cb6497e10bbf428579955fec06c5db325
+    network_mode: none
+    command: ["postgres", "-c", "listen_addresses=127.0.0.1"]
+    environment:
+      POSTGRES_DB: relay
+      POSTGRES_USER: relay
+      POSTGRES_PASSWORD: ${RELAY_DB_PASSWORD:?Use a disposable database password}
+    tmpfs:
+      - /var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD","pg_isready","-h","127.0.0.1","-U","relay","-d","relay"]
+      interval: 3s
+      timeout: 3s
+      retries: 40
+  api:
+    build:
+      context: ../backend/target
+      dockerfile: ../../infrastructure/Dockerfile
+    network_mode: service:db
+    depends_on:
+      db:
+        condition: service_healthy
+    environment:
+      RELAY_DB_URL: jdbc:postgresql://127.0.0.1:5432/relay
+      RELAY_DB_USER: relay
+      RELAY_DB_PASSWORD: ${RELAY_DB_PASSWORD:?Use a disposable database password}
+    read_only: true
+    cap_drop: [ALL]
+    security_opt: ["no-new-privileges:true"]
+    tmpfs: ["/tmp:mode=1777"]
+    healthcheck:
+      test: ["CMD","wget","-qO-","http://127.0.0.1:8080/api/mode"]
+      interval: 5s
+      timeout: 4s
+      retries: 30
+  prometheus:
+    image: prom/prometheus:v3.5.0@sha256:63805ebb8d2b3920190daf1cb14a60871b16fd38bed42b857a3182bc621f4996
+    network_mode: service:db
+    depends_on:
+      api:
+        condition: service_healthy
+    command: ["--config.file=/etc/prometheus/prometheus.yml","--web.listen-address=127.0.0.1:9090","--storage.tsdb.path=/prometheus","--storage.tsdb.retention.time=4h"]
+    volumes:
+      - ./prometheus.yml:/etc/prometheus/prometheus.yml:ro
+    healthcheck:
+      test: ["CMD","wget","-qO-","http://127.0.0.1:9090/-/ready"]
+      interval: 4s
+      retries: 30
+  grafana:
+    image: grafana/grafana:12.3.1@sha256:2175aaa91c96733d86d31cf270d5310b278654b03f5718c59de12a865380a31f
+    network_mode: service:db
+    depends_on:
+      prometheus:
+        condition: service_healthy
+    environment:
+      GF_SERVER_HTTP_ADDR: 127.0.0.1
+      GF_SECURITY_ADMIN_PASSWORD: ${RELAY_GRAFANA_PASSWORD:?Use a disposable monitoring password}
+      GF_USERS_ALLOW_SIGN_UP: "false"
+      GF_ANALYTICS_REPORTING_ENABLED: "false"
+      GF_ANALYTICS_CHECK_FOR_UPDATES: "false"
+      GF_PLUGINS_PREINSTALL_DISABLED: "true"
+      GF_PLUGINS_PUBLIC_KEY_RETRIEVAL_DISABLED: "true"
+    volumes:
+      - ./monitoring:/etc/grafana/provisioning:ro
+      - ./panels:/etc/relay/dashboards:ro
+    healthcheck:
+      test: ["CMD-SHELL","wget -qO- http://127.0.0.1:3000/api/health | grep -q 'ok'"]
+      interval: 5s
+      retries: 30

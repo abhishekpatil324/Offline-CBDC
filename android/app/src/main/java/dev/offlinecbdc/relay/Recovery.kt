@@ -26,7 +26,20 @@ data class ClockAnchor(val epoch:Long=0,val elapsed:Long=0,val boot:Int=-1) {
 }
 object SnapshotGuard {
     fun verify(revision:Long,floor:Long) {
-        check(revision>=floor && (floor<0 || revision-floor<=1)) { "Local wallet revision mismatch" }
+        check(revision>=0 && (if(floor<0) revision==0L else revision>=floor && revision-floor<=1)) {
+            "Local wallet revision mismatch"
+        }
+    }
+}
+
+/** The Android credential result is valid for exactly one unchanged review. */
+internal data class ReviewState(val revision:Long,val wire:String,val review:String,val limit:Long,val issuer:String)
+internal class Approval(private val original:ReviewState,private val started:Long) {
+    private var active=true
+    fun consume(current:ReviewState,now:Long):Boolean {
+        val allowed=active && current==original && now>=started && now-started<90_000
+        active=false
+        return allowed
     }
 }
 

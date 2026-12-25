@@ -2,6 +2,8 @@
 
 Payments that survive network failures.
 
+[Security review](docs/security/assessment.md) · [Experiments and results](docs/research/milestones.md) · [Research draft](docs/research/offline-acceptance.md) · [Docker and monitoring](docs/architecture/operations.md)
+
 A local research prototype for adaptive offline authorization and transaction recovery. All amounts are synthetic. No affiliation with RBI, NPCI or any issuer. No live money.
 
 **Academic title** — Design and Evaluation of a Fault-Tolerant Hybrid Digital Payment System with Adaptive Offline Authorization and Transaction Recovery.

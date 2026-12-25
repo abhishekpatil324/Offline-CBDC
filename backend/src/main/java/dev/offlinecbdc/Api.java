@@ -50,6 +50,7 @@ class Errors {
     @ExceptionHandler(IllegalArgumentException.class)
     ResponseEntity<?> denied(IllegalArgumentException ex) {
         return ResponseEntity.status("BAD_LOGIN".equals(ex.getMessage()) ? 401 : 409)
-            .body(Map.of("error",ex.getMessage()));
+            .body(Map.of("error",ex.getMessage()!=null && ex.getMessage().matches("[A-Z_]{2,48}")?
+                ex.getMessage():"INVALID_INPUT"));
     }
 }

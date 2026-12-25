@@ -19,7 +19,8 @@ import org.springframework.context.annotation.*;
 import org.springframework.jdbc.core.JdbcTemplate;
 import org.springframework.dao.DataAccessException;
 
-@SpringBootTest(properties="relay.mode=SIMULATION",webEnvironment=SpringBootTest.WebEnvironment.RANDOM_PORT)
+@SpringBootTest(properties={"relay.mode=SIMULATION","relay.metrics=true","relay.outbox.delay=3600000"},
+    webEnvironment=SpringBootTest.WebEnvironment.RANDOM_PORT)
 class PeerTransfersTest {
     @TestConfiguration static class Fixture {
         @Bean @Primary LabIssuer labRoot() throws Exception { return new LabIssuer(pair()); }
@@ -221,6 +222,83 @@ class PeerTransfersTest {
         assertThrows(IllegalArgumentException.class,()->control.renew(payer.user,payer.device,valid));
         service.revoke(payer.user,payer.device);
         assertThrows(IllegalArgumentException.class,()->control.renew(payer.user,payer.device,valid));
+    }
+
+    @Autowired DecisionOutbox outbox;
+    @Autowired org.springframework.transaction.PlatformTransactionManager manager;
+
+    @Test void rotationRequiresBothSignersAndNoOpenGrant() throws Exception {
+        var next=pair();
+        var device=UUID.randomUUID();
+        String alias=db.queryForObject("select username from users where id=?",String.class,payer.user);
+        service.enroll(payer.user,signed(next,enrollment(device,alias,encode(next.getPublic().getEncoded()),issuer.encoded())));
+        UUID nonce=(UUID)control.challenge(payer.user,payer.device).get("nonce");
+        String body=rotation(payer.device,device,nonce,issuer.encoded());
+        var change=new PeerApi.Rotation(device,nonce,signed(payer.keys,body),signed(next,body));
+        assertThrows(IllegalArgumentException.class,()->control.rotate(payer.user,payer.device,
+            new PeerApi.Rotation(device,nonce,change.retire(),change.retire())));
+        assertEquals("OUTSTANDING_GRANT",assertThrows(IllegalArgumentException.class,
+            ()->control.rotate(payer.user,payer.device,change)).getMessage());
+        service.settle(receiver.user,exchange(receiver,1000));
+        assertEquals(200,send("devices/"+payer.device+"/rotate",payer.user,change).statusCode());
+        assertEquals(401,send("state",payer.user,null).statusCode());
+        control.rotate(payer.user,payer.device,change);
+        assertThrows(IllegalArgumentException.class,()->service.hold(payer.user,hold));
+        assertEquals(1,db.queryForObject("select count(*) from peer_rotations where previous=?",Integer.class,payer.device));
+        assertFalse(db.queryForObject("select revoked from peer_devices where id=?",Boolean.class,device));
+    }
+
+    @Test void committedDecisionDrainsOnceAndRollbackProducesNoMessage() throws Exception {
+        var bundle=exchange(receiver,11000);
+        var tx=new org.springframework.transaction.support.TransactionTemplate(manager);
+        UUID aborted=tx.execute(status->{
+            var transfer=service.settle(receiver.user,bundle);
+            status.setRollbackOnly();
+            return transfer.id();
+        });
+        assertEquals(0,db.queryForObject("select count(*) from peer_outbox where journal=?",Integer.class,aborted));
+        assertEquals(20000,balance(payer,"RESERVED"));
+        var answer=send("sync",receiver.user,bundle);
+        assertEquals(200,answer.statusCode());
+        UUID id=UUID.fromString(json.readTree(answer.body()).path("id").asText());
+        String trace=answer.headers().firstValue("traceparent").orElseThrow().split("-")[1];
+        assertEquals(trace,db.queryForObject("select trace_id from peer_outbox where journal=?",String.class,id));
+        int batches=db.queryForObject("select count(*)/100+1 from peer_outbox where delivered is null",Integer.class);
+        tx.executeWithoutResult(status->{
+            for(int i=0;i<batches;i++)outbox.deliver();
+            assertEquals(1,db.queryForObject("select count(*) from peer_delivery where journal=?",Integer.class,id));
+            status.setRollbackOnly();
+        });
+        assertEquals(0,db.queryForObject("select count(*) from peer_delivery where journal=?",Integer.class,id));
+        try(var pool=Executors.newFixedThreadPool(2)) {
+            var tasks=List.of(pool.submit(()->{for(int i=0;i<batches;i++)outbox.deliver();}),
+                              pool.submit(()->{for(int i=0;i<batches;i++)outbox.deliver();}));
+            for(var result:tasks)result.get(20,TimeUnit.SECONDS);
+        }
+        assertEquals(1,db.queryForObject("select count(*) from peer_delivery where journal=?",Integer.class,id));
+        assertEquals(0,db.queryForObject("select count(*) from peer_broken_seals",Integer.class));
+        assertThrows(DataAccessException.class,()->db.update("delete from peer_seals where owner=?",payer.user));
+        try(var client=HttpClient.newHttpClient()) {
+            var response=client.send(HttpRequest.newBuilder(URI.create("http://127.0.0.1:"+port+"/internal/metrics")).build(),
+                HttpResponse.BodyHandlers.ofString());
+            assertEquals(200,response.statusCode());
+            assertTrue(response.body().contains("relay_outbox_pending 0"));
+            assertFalse(response.body().contains(payer.user.toString()));
+        }
+    }
+
+    @Test void quarantinedKeyCannotObtainNewAllowanceAfterAcknowledgement() throws Exception {
+        var first=exchange(receiver,500);
+        var other=exchange(newPhone(),600);
+        service.settle(payer.user,first);
+        assertThrows(IllegalArgumentException.class,()->service.settle(payer.user,other));
+        long warning=db.queryForObject("select id from peer_events where owner=? and kind='GRANT_ALREADY_SPENT'",Long.class,payer.user);
+        control.acknowledge(payer.user,warning);
+        var id=UUID.randomUUID();
+        var next=new PeerApi.Hold(id,payer.device,500,signed(payer.keys,reserveBody(id,payer.device,500)));
+        assertEquals("KEY_QUARANTINED",assertThrows(IllegalArgumentException.class,()->service.hold(payer.user,next)).getMessage());
+        assertEquals(0,balance(payer,"RESERVED"));
+        assertEquals(service.status(payer.user,first.purchase()),service.settle(receiver.user,first));
     }
 
     @Test void clonedGrantRaceAcrossTwoRecipients() throws Exception {

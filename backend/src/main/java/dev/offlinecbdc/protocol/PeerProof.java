@@ -88,6 +88,14 @@ public final class PeerProof {
         require(wire.startsWith(expected+"."));
         verify(wire,issuer);
     }
+    public static String rotation(UUID previous,UUID next,UUID nonce,String issuer) {
+        return "K1."+previous+"."+next+"."+nonce+"."+hash(issuer);
+    }
+    public static void verifyRotation(String wire,String expected,PublicKey key) {
+        fields(wire,"K1",6);
+        require(wire.startsWith(expected+"."));
+        verify(wire,key);
+    }
     public static String renewal(UUID device,UUID nonce,String certificate) {
         return "N1."+device+"."+nonce+"."+hash(certificate);
     }

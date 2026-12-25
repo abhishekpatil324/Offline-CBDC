@@ -1,5 +1,7 @@
 # Two Android emulator acceptance test
 
+This report records the original one-purchase trial. The [latest runner](milestones.md) adds a second purchase, a permanently missing receipt and background recovery.
+
 The test uses two independent AOSP Android 12 x86_64 guests on Windows with WHPX. Each runs the debug wallet and a separate test APK. The Android environments use their own Keystore and Room database. The API uses PostgreSQL, the default simulation issuer and loopback HTTPS. Every account and amount is synthetic.
 
 ## Repeat the experiment

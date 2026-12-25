@@ -17,12 +17,33 @@ public class LedgerDrill {
         require(scalar(db,"select count(*) from peer_postings")==count);
         require(scalar(db,"select count(*) from peer_final where outcome='SETTLED'")==count);
         require(scalar(db,"select count(*) from peer_open")==0);
+        require(scalar(db,"select count(*) from peer_outbox")==count);
+        require(scalar(db,"select count(*) from peer_broken_seals")==0);
         require(scalar(db,"select count(*) from ledger_journals where purpose='INTERRUPTED'")==0);
         require(scalar(db,"select count(*) from ledger_journals where purpose='PEER_HOLD'")==count);
         require(scalar(db,"select count(*) from (select journal from ledger_entries group by journal having count(*)<>2 or sum(delta)<>0) t")==0);
         require(scalar(db,"select count(*) from (select owner,bucket from ledger_entries where bucket<>'ISSUER' group by owner,bucket having sum(delta)<0) t")==0);
         require(scalar(db,"select coalesce(sum(delta),0) from ledger_entries where bucket='RESERVED'")==0);
         require(scalar(db,"select coalesce(sum(delta),0) from ledger_entries where bucket='AVAILABLE'")==count*100L);
+    }
+    static void extraSettlement(Statement s) throws SQLException {
+        // Two additional physical WAL checkpoints are distinguished by real fixture journals.
+        s.execute("""
+            do $$
+            declare
+                a peer_devices; b peer_devices;
+                grant_id uuid=gen_random_uuid(); hold_id uuid=gen_random_uuid();
+            begin
+                select * into strict a from peer_devices where owner=(select id from users where username='drill_0');
+                select * into strict b from peer_devices where owner=(select id from users where username='drill_1000');
+                insert into ledger_journals values(gen_random_uuid(),a.owner,'ISSUE',gen_random_uuid(),'ISSUER','AVAILABLE',100);
+                insert into ledger_journals values(hold_id,a.owner,'PEER_HOLD',grant_id,'AVAILABLE','RESERVED',100);
+                insert into peer_grants(id,owner,device,paise,expires,token,journal)
+                    values(grant_id,a.owner,a.id,100,a.expires,grant_id::text,hold_id);
+                insert into peer_postings(id,purchase,grant_id,payer,receiver,receiving_device,held,paise,request,payment,receipt)
+                    values(gen_random_uuid(),gen_random_uuid(),grant_id,a.owner,b.owner,b.id,100,100,'FIXTURE',grant_id::text,'FIXTURE');
+            end $$;
+            """);
     }
     public static void main(String[] args)throws Exception {
         int count=Integer.parseInt(args[1]);
@@ -34,6 +55,30 @@ public class LedgerDrill {
             try(ResultSet r=s.executeQuery("show data_directory")) {
                 require(r.next() && Files.isSameFile(Path.of(r.getString(1)),Path.of(System.getenv("DRILL_DATA"))));
             }
+            if(args[0].equals("advance")){
+                verify(db,count);
+                extraSettlement(s);
+                s.execute("select pg_create_restore_point('relay_one')");
+                extraSettlement(s);
+                s.execute("select pg_switch_wal()");
+                verify(db,count+2);
+                return;
+            }
+            if(List.of("standby","promoted","target").contains(args[0])){
+                boolean standby=args[0].equals("standby");
+                long ready=System.nanoTime()+20_000_000_000L;
+                while(!standby && scalar(db,"select pg_is_in_recovery()::int")==1 && System.nanoTime()<ready)
+                    Thread.sleep(150);
+                require(scalar(db,"select pg_is_in_recovery()::int")==(standby?1:0));
+                int expected=count+(args[0].equals("target")?1:2);
+                long end=System.nanoTime()+30_000_000_000L;
+                while(standby && scalar(db,"select count(*) from peer_postings")<expected && System.nanoTime()<end)
+                    Thread.sleep(150);
+                db.setReadOnly(true);
+                verify(db,expected);
+                System.out.println(args[0]+" verified "+expected+" postings, paired entries and outbox records.");
+                return;
+            }
             if(args[0].equals("verify")){
                 db.setReadOnly(true);
                 verify(db,count);
@@ -42,10 +87,13 @@ public class LedgerDrill {
             }
             require(args[0].equals("create"));
             require(scalar(db,"select count(*) from pg_tables where schemaname='public'")==0);
+            db.setAutoCommit(false);
             try(var files=Files.list(Path.of("backend/src/main/resources/db/migration"))){
                 for(var migration:files.filter(p->p.toString().endsWith(".sql")).sorted().toList())
                     s.execute(Files.readString(migration));
+                db.commit();
             }
+            db.setAutoCommit(true);
             s.execute("""
                 create temp table actors as select n,gen_random_uuid() id,gen_random_uuid() device from generate_series(0,1999)n;
                 insert into users(id,username,password_hash) select id,'drill_'||n,'DISABLED' from actors;
