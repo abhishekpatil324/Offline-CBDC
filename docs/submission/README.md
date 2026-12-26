@@ -1,5 +1,9 @@
 # RELAY · Project defense guide
 
+[Open the complete semester handbook](RELAY-Handbook.pdf) · [Rebuild the handbook](handbook/build.py)
+
+The handbook covers software revision `e54bde7`. The page titles on page 2 are clickable. Start at page 31 for the web lab, page 40 for Android, page 53 for the presentation and page 56 for remaining verification. The ratings are an engineering assessment of this lab build.
+
 **Design and Evaluation of a Fault-Tolerant Hybrid Digital Payment System with Adaptive Offline Authorization and Transaction Recovery**
 
 [Printable brief](RELAY.pdf) · [Research paper](../research/relay.pdf) · [LaTeX](../research/relay.tex) · [Test evidence](../research/milestones.md#final-software-checks)

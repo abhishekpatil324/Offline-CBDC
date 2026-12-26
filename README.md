@@ -2,6 +2,8 @@
 
 Payments that survive network failures.
 
+[Download the 60-page RELAY semester handbook](docs/submission/RELAY-Handbook.pdf) for the project ratings, illustrated website and Android instructions, code walkthroughs, experiments, viva questions and remaining work. The handbook documents software revision `e54bde7`.
+
 [Project guide and diagrams](docs/submission/README.md) · [Printable brief](docs/submission/RELAY.pdf) · [Research paper](docs/research/relay.pdf) · [LaTeX source](docs/research/relay.tex)
 
 **Run the demonstration** on a prepared local workstation. Start `./scripts/defend.ps1 -Serve` in PowerShell. Once both API ports are ready, run `./scripts/defend.ps1 -Emulators` in a second fresh window. See the [setup and walkthrough](docs/submission/README.md#run-the-demonstration) and [measured results](docs/research/milestones.md#final-software-checks). Paired Bluetooth Classic and QR passed on two Android emulators. The separate Bluetooth LE test failed the required link authentication.

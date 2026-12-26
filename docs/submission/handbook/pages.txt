@@ -1,0 +1,785 @@
+## Project at a glance
+# How to read the scores
+The ratings answer “What could I demonstrate again?” A laboratory success earns credit for that environment. It cannot establish how a phone, bank or regulator would respond. Scores are independent, so an average cannot hide a failed requirement.
+|Field · out of 10|Evidence behind the rating|What would raise it
+|Backend · 9|Service transactions, isolated modes, bounded inputs and recovery APIs.|Independent concurrency and restart review.
+|Database · 9|Balanced entries, unique decisions and restore drills.|A live multi-host recovery rehearsal.
+|Security · 7|Signatures, Keystore, encrypted state and optional strict trust.|Verified identities, hardware tests and external review.
+|Offline flow · 7|Two guests, Classic, QR and a lost receipt.|Cameras and reliable paired LE on real phones.
+|Double spend · 8|Local grant removal and one issuer decision per grant.|Better protection against restored devices.
+|Recovery · 9|Same-purchase retry, receiver-first sync and durable reporting.|Long outages and real battery-loss trials.
+|Adaptive policy · 8|Deterministic limits and a repeatable policy study.|Legitimate decline rates and realistic risk data.
+|Web · 9 / Android · 8|Working flows, browser checks and signed wallet exchanges.|Accessibility study and device matrix.
+|Experiments · 9|Replay, competing claims and a negative control.|Independent reproduction on another workstation.
+|Operations · 7|CI, metrics and a fenced restore drill.|Incident drills with recovery targets.
+|Research · 9 / demo · 9|Paper, diagrams, scripts and tested demonstration.|Independent validation and timed rehearsal.
+|Live money · 1|Separate merchant test checkout. All balances are synthetic.|A named issuer, authorized scope and production controls.
+!A 9 means strong evidence within the project scope. A 7 or 8 leaves a meaningful verification gap. A 1 means the target capability is unavailable.
+# What problem does RELAY solve?
+Imagine buying lunch where neither phone has mobile data. The seller displays a payment request. The buyer approves it. The connection drops on the way back. The buyer sees no receipt. What happens if the seller already accepted the payment?
+>Reserve/While connected|Exchange/Without internet|Recover/Same purchase|Reconcile/Issuer journal
+*The design choice
+Give the sale a permanent purchase ID. Reserve the maximum value online before the outage. Sign a request, payment and receipt locally. Keep the evidence through interruptions. On reconnection, the issuer checks it and posts the financial decision once.
+*Three meanings of success
+|What you saw|What it proves
+|Frame delivered|A peer read bytes. A transport echo alone cannot authorize or settle the payment.
+|Receipt accepted|The receiving wallet signed evidence for this payment. The amount remains provisional and unavailable to spend.
+|Settlement posted|The issuer committed the ledger change and returned verifiable confirmation tied to that purchase.
+*Academic contribution
+The project combines limited offline spending, local identity checks, signatures and an auditable ledger. It measures how a grant ages and whether retries cause another debit.
+!Two distant, disconnected phones cannot exchange a payment by mobile number alone. Offline means the issuer cannot be reached during the handoff. The participants still need a nearby link.
+*Academic title
+Design and Evaluation of a Fault-Tolerant Hybrid Digital Payment System with Adaptive Offline Authorization and Transaction Recovery.
+~Read the research gap|docs/research/research-gap.md
+~Compare the prior work|docs/research/literature-review.md
+# Which part am I demonstrating?
+RELAY is the product name. Offline-CBDC is the academic project and repository name. The following experiences share a visual identity but use different stores of evidence.
+|Experience|Where state lives|What to demonstrate
+|Guest website|This browser’s IndexedDB. Starts with ₹5,000.|Scan & Pay, UPI ID, simulated channel loss, receipt recovery and cash counting.
+|Member website|Mobile profile and PostgreSQL ledger under SIMULATION.|Register, sign in, check recipient, fund a wallet, send online and inspect activity.
+|Operations lab|Local API and PostgreSQL. Uses a lab account.|Reserve, simulate lost acknowledgement, recover, settle, refund and inspect journals.
+|Android home|Separate single-device demo.|Local recipient and amount checks. Open the two-phone lab for signed payments.
+|Android peer lab|Encrypted Room snapshot plus issuer ledger after sync.|Match a nearby number, exchange signed frames via Classic or QR, reconnect and settle.
+|Emulator harness|Two disposable Android guests, test APK and ADB host.|Repeat the signed flow with controlled interruptions. Physical radios and cameras remain untested.
+|Merchant checkout|Separate RAZORPAY_TEST accounts, orders and events.|Test an order lifecycle. It cannot fund a member or credit a wallet.
+*Vocabulary for the presentation
+A transfer changes balances. A reservation sets aside existing funds. A receipt proves acceptance. A journal records a posted decision. A refund is a new counter-entry. A test order is a separate provider record.
+!For your main demonstration use the Android peer lab. A guest “Bluetooth” label is a simulated channel selection. The paired emulator run exercised the actual Android socket path.
+~Architecture, requirements and diagrams|docs/submission/README.md
+# How the project evolved
+Each stage answered a different failure question. Use this order when walking an examiner through the implementation.
+|Stage|Question and implementation
+|01   Guest wallet|What should a user see after a timeout? Add interactive controls, receipts and a persisted uncertain state.
+|02   Ledger|What if a payment arrives twice? Model a durable purchase, reservation, immutable journals and compensating entries.
+|03   Routing|When should the client wait? Evaluate previous outcomes before network availability or spending limits.
+|04   Test checkout|What if a provider creates an order but the response is lost? Persist a merchant receipt and reconcile provider evidence separately.
+|05   Signed exchange|How can disconnected devices trust each other? Enroll keys, pin the issuer and sign each payment step.
+|06   Recovery|What survives a restart? Encrypt the wallet, bind review to a revision and queue unresolved payments.
+|07   Exposure|How much can be risked? Limit outstanding grants, reduce amounts over time and quarantine keys after verified conflicting spends.
+|08   Mobile profiles|Can a user pay by number? Check a live session online and a short-lived signed credential offline.
+|09   Verification|Use received Bluetooth bytes, switch to QR, lose a receipt, reconnect the receiver first and audit both accounts.
+*Trace a decision months later
+$git log --oneline --reverse
+$git show --stat e54bde7
+$git log --oneline -- backend/src/main/java/dev/offlinecbdc/PeerTransfers.java
+The short hash identifies the reviewed software snapshot. This handbook is a later documentation addition. Check the decisions before changing any payment rule.
+~Read the design decisions|DECISIONS.md
+~Read the experiment history|docs/research/milestones.md
+## System design
+# What runs where
+The Windows workstation hosts the issuer simulator. The customer browser, operations browser and Android wallets are different clients. Both phones can lose access to the workstation during a signed exchange.
+*Connected web path
+>Browser/127.0.0.1 · 5173|Vite proxy/Local API|Spring Boot/127.0.0.1 · 8080|PostgreSQL/Lab port 15432
+The separate React console runs on port 5174. Both web clients can call the desktop API. A guest interaction stays in browser storage. The server authenticates member requests and checks the active mode before entering a service transaction.
+*Phone setup and reconciliation
+>Android app/Room + Keystore|USB or emulator/ADB reverse|HTTPS · 8443/Local certificate|Issuer + ledger/Commit decision
+During setup each phone checks the public issuer fingerprint and enrolls a signing key. During reconciliation either participant can submit the original signed evidence. TLS protects the local connection. Message signatures remain verifiable after that connection ends.
+*Offline handoff
+>Receiver/Signs request|Sender/Signs payment|Receiver/Signs receipt|Both devices/Keep evidence
+The three messages alternate direction. Bluetooth and QR carry signed text between nearby phones. The receiver waits for reconciliation before treating the claim as spendable.
+!Two separate trust decisions matter. A valid HTTPS server certificate authenticates a connection. A pinned settlement issuer verifies device certificates, grants and final decisions.
+~Inspect the server connection configuration|b/PhoneTls.java
+~Inspect the phone HTTP client|a/PeerClient.kt
+# Technology inventory
+These versions describe the reviewed repository. Start from the lockfile and build files on a new machine so you can reproduce the same build.
+|Layer|Technology and responsibility
+|Web runtime|Node 24, npm 11 workspaces, React 19, TypeScript 7 and Vite 8. Manrope, Lucide icons, CSS and Canvas drive the interface.
+|Browser data|IndexedDB stores guest state. React Query is part of the web stack. Playwright runs Chrome scenarios. Vitest runs unit tests.
+|API|Java 21, Spring Boot 4.2.1, Web MVC, Bean Validation, Spring Security, JDBC and RestClient. Springdoc generates OpenAPI and Swagger UI.
+|Database|PostgreSQL 17 and Flyway. SQL views, indexes, constraints, row locks and deferred triggers support the journal.
+|Android build|Kotlin, Gradle 8.11.1, SDK 35, Java 17 source compatibility. Base minimum SDK 26. Secure signing needs API 30+, Bluetooth lab features API 31+.
+|Android UI and data|Jetpack Compose, Material 3, lifecycle ViewModel, Room 2.7.2, Android Keystore and system authentication.
+|Transport|ZXing core 3.5.3 and Android Embedded 4.3.0, Bluetooth RFCOMM, LE L2CAP and bonded GATT. ADB supplies test connectivity.
+|Trust and identity|Java cryptography APIs, Bouncy Castle ASN.1 support, X.509 certificates, PKCS12, Android attestation and bcrypt.
+|Verification|JUnit, Maven, Gradle, PowerShell, Java and Node test drivers, GitHub Actions, npm audit and OSV checks.
+|Operations|Docker Compose, Prometheus, Grafana, trace IDs, ledger audit and PostgreSQL write-ahead log drills.
+~Web workspace manifest|package.json
+~Backend dependencies|backend/pom.xml
+~Android dependencies and shared protocol path|android/app/build.gradle.kts
+# Where to find the code
+Follow a user action to the record that survives a restart. A controller validates and dispatches. Service transactions and database constraints enforce the financial decision.
+|Location|Files and responsibilities
+|website/src|Experience.tsx and spring.ts control the introduction. MemberWallet.tsx and mobile.ts handle member actions. wallet.ts and store.ts implement local state.
+|dashboard|React operations console, sign-in, merchant simulation, peer review and separate checkout experience.
+|backend / API|Api, MobileApi, PeerApi and CheckoutApi receive requests. Security and Accounts check identity and sessions.
+|backend / services|Simulation handles ledger operations. MobileWallet handles funding and online sends. PeerTransfers handles enrollment, holds and settlement. PeerControl manages issuance and recovery.
+|backend / trust|LabIssuer signs. EnrollmentCodes manages the local inbox. AndroidTrust evaluates optional attestation. PeerWatch records risks. DecisionOutbox retries reporting.
+|protocol|PeerProof and PeerLimits compile into both Android and Java. Look here for exact message fields and verification rules.
+|android / app|PeerActivity renders controls. PeerModel coordinates actions. PhoneState applies rules. Vault, SnapshotCipher and PhoneStore protect saved state.
+|android / transport|Nearby, BondedGatt, GattFrames and Frame exchange data. PeerClient reaches the issuer. Recovery checks time and approval state.
+|scripts and e2e|defend.ps1, phones.ps1, virtual-phones.ps1, virtual-exchange.mjs and browser specs reproduce experiments.
+|infrastructure / docs|Compose definitions, monitoring panels, experiment logs, research manuscript, API contract and security assessment.
+*Find a symbol using Git
+$git grep -n "class PeerTransfers"
+$git grep -n "fun reviewRequest"
+$git grep -n "create table peer_final"
+# Database model and migrations
+Flyway applies versioned SQL at startup. Keep the migration history intact. Test the next migration on a disposable database first.
+>Owner/users|Device/peer_devices|Allowance/peer_grants|Decision/peer_final
+A user can enroll several devices. A device can receive many grants over time. A grant has at most one terminal outcome. A posting links the purchase and both owners to the grant. An expired, unused grant can follow a reviewed closing path.
+|Migration|Why it exists
+|V1   Simulation|Users, sessions, device and payment state, ledger accounts, journals and signed accounting deltas.
+|V2   Test checkout|Isolated order, provider evidence and mode-specific behavior.
+|V3   Peer|Device certificates, grant reservations, peer postings and cross-account journal legs.
+|V4   Recovery|Challenges, terminal decisions, open grants, events and reviews.
+|V5   Assurance|Device evidence for the optional hardware trust policy.
+|V6   Security|Per-owner audit seals, quarantine and key rotation records.
+|V7   Outbox|Durable reporting work and a unique delivery record per decision.
+|V8   Integrity|Deferred checks tie a reservation to its decision, payment amount and change or release.
+|V9   Mobile wallet|Unique profiles, offline bucket, member funding, return and transfer records.
+*Keys worth remembering
+A session uses a token hash. A device ID identifies the signing device. A grant ID identifies reserved capacity. A purchase ID follows one sale through retries. A journal ID names a committed accounting record. A trace ID links logs for a request.
+~Read the nine migrations on GitHub|https://github.com/abhishekpatil324/Offline-CBDC/tree/e54bde7/backend/src/main/resources/db/migration
+# Follow ₹461 through the ledger
+The emulator experiment starts with ₹5,000 per account. The payer funds ₹750 and obtains two grants. “Account” means immediately available funds. The other two payer columns remain the payer’s money until settlement.
+|Step · simulated INR|Account|Offline|Reserved|Receiver
+|Starting position|5,000.00|0.00|0.00|5,000.00
+|Load 750|4,250.00|750.00|0.00|5,000.00
+|Reserve 500|4,250.00|250.00|500.00|5,000.00
+|Reserve 250|4,250.00|0.00|750.00|5,000.00
+|Both accepted offline|4,250.00|0.00|750.00|5,000.00
+|Post 150.75|4,349.25|0.00|500.00|5,150.75
+|Post 310.25|4,539.00|0.00|0.00|5,461.00
+*Read the accounting legs
+-1|₹250 reserved − ₹150.75 paid = ₹99.25 change. The issuer credits the receiver and releases the change back into the payer’s account.
+-2|₹500 reserved − ₹310.25 paid = ₹189.75 change. The payer receives a total of ₹289 in change. These rows illustrate settlement in purchase order.
+-3|₹4,539 + ₹5,461 = ₹10,000. The two sale journals agree across wallets. Funding, reservations and change have their own accounting records.
+*Read-only check on a disposable copy
+$SELECT journal, count(*) AS legs, sum(delta) AS net
+$FROM ledger_entries GROUP BY journal
+$HAVING count(*) <> 2 OR sum(delta) <> 0;
+Expect zero rows. A balanced posting could still credit the wrong person. The separate audit checks counterparties and reserve consumption as well.
+~Inspect the full read-only audit|scripts/AuditLedger.java
+# How the database enforces a decision
+Migration V8 checks that a settlement accounts for every paisa when the transaction commits.
+@s/V8__reserve_integrity.sql 32 45
+-1|SETTLED requires the posting’s journal and grant to match the terminal decision. The held amount minus the purchase must equal recorded change. When no change journal exists the expected difference is zero.
+-2|CLOSED requires a corresponding PEER_CLOSE journal referencing that same grant. Closure is a separate result from a completed sale. Invalid combinations fail validation.
+@s/V8__reserve_integrity.sql 67 71
+*Why the trigger is deferred
+Deferral lets related inserts finish before validation. A mismatch aborts the transaction. The migration also checks existing history before enabling these protections.
+!Suppose a ₹250 grant pays ₹150.75. A ₹99.24 change entry leaves one paisa unexplained and must fail. Correct the service and retry safely. Do not edit a posted journal.
+# API map for a code review
+Paths are relative to the local API. Use the generated OpenAPI schema for exact bodies. Protected routes require a mode-scoped bearer session. Keep tokens out of URLs.
+|Area|Principal operations
+|Session|GET /api/mode. POST /api/register, /api/login and /api/logout for lab accounts and session termination.
+|Mobile|Under /api/mobile use POST /register or /login. GET /state. POST /recipient and /transfers for checked actions.
+|Simulation|POST /api/devices/{uuid}, /api/reserve, /api/payments and /api/payments/{intent}. GET /api/state returns a snapshot.
+|Peer setup|Under /api/peer use GET /issuer and POST /devices/{id}/challenge, /devices and /devices/{id}/checkpoint. POST /holds reserves value.
+|Peer recovery|POST /api/peer/sync submits the signed bundle. GET /api/peer/purchases/{purchase} recovers a known result. GET /api/peer/state returns wallet state.
+|Peer operations|GET /api/peer/operations. POST to device renew, rotate or revoke, hold close, dispute and review acknowledgement routes.
+|Checkout|GET or POST /api/checkout. Per-purchase routes cover events, verify, refresh, refund and reconcile. The webhook verifies its own signature.
+*Example request body for funding ₹750
+$ {"purchase":"0bd11302-59ab-4a30-87c0-3dcf4701c321",
+$  "action":"LOAD","source":"AVAILABLE","paise":75000}
+This illustrates the schema. Generate one fresh UUID for each new purchase and retain it for retries. SEND adds a recipient mobile number. RETURN takes unreserved OFFLINE funds back to AVAILABLE.
+~Open local Swagger UI while the service is running|http://127.0.0.1:8080/swagger-ui.html
+~Review the mobile request types|b/MobileApi.java
+## Algorithms and security
+# Money and input validation
+Rupees are a display unit. The application passes integer paise between components. Splitting the decimal string avoids a floating-point rounding error when multiplying a fraction by 100.
+@w/wallet.ts 26 30
+For 150.7 the whole part contributes 15,000 paise. The fractional string becomes “70”, giving 15,070. A third decimal place fails the pattern. The caller rejects zero or invalid inputs. The signed Android request form accepts ₹1 to ₹500 with up to two decimal places.
+*Member account rules enforced on the server
+@b/MobileWallet.java 34 43
+-1|Strip spaces, hyphens and optional +91. Require ten digits starting from 6 to 9. The normalized number is unique in mobile_profiles.
+-2|Normalize the name to Unicode NFC, trim and collapse spaces. Require at least two letters and no more than 80 code points. Only supported internal separators are accepted.
+-3|Require 12–64 printable ASCII characters containing a letter and a digit. Reject the mobile number inside the password. Use disposable lab credentials.
+!Format validation cannot establish ownership. A structurally valid phone number or UPI address is only an input until the relevant identity is verified.
+# Login, sessions and rate limits
+Registration stores a bcrypt password hash with cost 11. Login uses bcrypt to compare the submitted password. The unknown-user branch checks a dummy hash as well. The clear password is never a session identifier.
+@b/Accounts.java 69 82
+*How a subsequent API request works
+-1|The server generates 32 random bytes and returns a 64-character hexadecimal bearer token. Only the SHA-256 digest of that token is stored in the session row.
+-2|The client sends a single Authorization header. The filter checks structure, digest, expiry and current application mode. A valid session supplies the owner UUID.
+-3|Logout removes that bearer’s row. Another active session may remain. Each session expires after 30 minutes. Sign in again after app process death.
+|Lab control|What it does
+|30 per minute|Shared registration and login request budget in the server process.
+|90 per minute|Shared authenticated mobile recipient and transfer request budget.
+|Request length|Selected mobile, peer and login POSTs require a known length. Most are capped at 4,096 bytes. Peer enrollment allows 32,768.
+!The counters are process-local. A production design would need durable, coordinated controls and careful handling of shared networks.
+~Read the bearer filter and body bounds|b/Security.java
+# Online transfer and safe retry
+A successful Check number lookup is advisory. The recipient could sign out between lookup and confirmation. A new send requires the payer’s exact active session and at least one live recipient session when the transfer is processed.
+@b/MobileWallet.java 99 111
+*Why lock both owners?
+If A sends to B at the same time as B sends to A, both transactions request locks in the same UUID order. This reduces deadlock risk. After waiting, the service rechecks the exact session and any prior posting inside the transaction.
+|Condition|Result
+|Valid retry|The payer and purchase match, as do receiver, source, destination and amount. Return the existing journal even if the recipient has since left.
+|Changed request|The same purchase now describes another amount or destination. Reject with KEY_REUSED.
+|New transfer|Recheck risk, funds and the recipient session. Take a shared session lock through the write. Insert one mobile posting.
+|Wallet load|Require AVAILABLE as source. OFFLINE plus RESERVED plus the new amount must stay at or below 200,000 paise.
+!A timeout does not establish failure. Use Retry original transfer. Inspect activity before starting another payment if the page has been reloaded.
+# Routing before a payment
+Aprr is the experimental routing policy for the simulation. It receives an evidence snapshot and returns an action, reason and cap. The signed Android grant policy on the next pages is a separate decision. Do not claim that the demo automatically switches a real gateway payment offline.
+@b/Aprr.java 21 32
+*Decision order
+-1|An unknown provider outcome waits. A settled purchase reads the prior settlement. Sent or accepted purchases recover the original receipt if available. Otherwise they retain the reservation.
+-2|A new or definitively failed purchase needs eligibility and user authentication. Stable gateway access with measured latency from 0 through 1,500 ms permits the online path.
+-3|Offline requires a usable local channel, valid age under 24 hours, zero conflicts and fewer than eight pending intents. With both channels available the policy prefers BLE.
+-4|Start with ₹500. Halve the cap at 12 hours or four pending intents. The spendable limit is the nonnegative minimum of reserve, device allowance, terminal allowance and cap.
+!Example. At 13 hours with ₹450 reserved and sufficient other capacity, the cap is ₹250. A ₹300 request is declined. An unresolved provider outcome would already have stopped the decision at step one.
+The function is constant time and uses constant extra space once the evidence snapshot exists. Collecting evidence, network calls and database access have separate costs.
+~Read the routing specification|docs/architecture/APRR.md
+# Adaptive authorization at issuance
+A grant is a signed permission to use a specific reservation once. The issuer counts open grants and recent reservations during the previous ten minutes. The score orders exposure. It does not estimate a probability of fraud.
+@b/protocol/PeerLimits.java 5 18
+*Calculate the next ceiling
+|Open / recent|Score calculation|Maximum new grant
+|0 / 0|max(0, 0) = 0|₹500
+|1 / 1|max(35, 17) = 35|₹250
+|2 / 2|max(70, 34) = 70|₹100
+|0 / 4|max(0, 68) = 68|₹100
+|3 / any or any / 6|Stop value 100|₹0
+The cap drops at scores 34 and 68. An expired unresolved grant or a qualifying risk hold blocks issuance. The server also checks funded mobile capacity, remaining reserve capacity and device eligibility.
+!If the policy allows ₹500 but the mobile wallet contains ₹180, the displayed reserve can be at most ₹180. Funding the offline bucket alone leaves the money unreserved.
+~How the server counts recent holds|b/PeerControl.java#L121-L140
+# How age changes spending power
+A grant’s signed amount sets its upper bound. As it ages, the wallet and issuer can only lower the usable amount. Expiry also respects the device certificate’s validity.
+@b/protocol/PeerLimits.java 19 23
+|Original grant|0 to <12 h|12 to <20 h|20 to <24 h
+|₹500|₹500|₹250|₹100
+|₹250|₹250|₹250|₹100
+|₹100|₹100|₹100|₹100
+At expiry or 24 hours the usable limit is zero. The verifier allows a small clock tolerance. A time over 60 seconds before issue fails. A phone cannot release a hold by advancing its clock.
+*Choose the smallest eligible allowance
+@a/PhoneState.kt 116 123
+The phone verifies each candidate, excludes grants already tied to queued outgoing payments and compares the usable limit with the invoice. It chooses the smallest sufficient effective cap. Unused change remains locked until settlement.
+!With fresh ₹250 and ₹500 grants, ₹150.75 selects the ₹250 grant. A later ₹310.25 needs the ₹500 grant. At 13 hours the ₹500 grant would also be capped at ₹250, so the second payment would fail.
+# Trust and cryptographic primitives
+The implementation uses established platform and Java primitives. Each solves a different problem. A valid signature proves which key authorized some bytes. It cannot show what another disconnected phone has already accepted.
+|Primitive|Where it appears and what it protects
+|ECDSA P-256|SHA256withECDSA signs and verifies device certificates, grants, requests, payments, receipts and issuer confirmation. The verifier checks the expected EC parameters.
+|SHA-256|Binds a frame to its predecessor, hashes session tokens, binds a mobile credential to a certificate and links audit events.
+|AES-256-GCM|Android Keystore supplies the storage key. A fresh IV and authenticated revision protect each serialized Room snapshot.
+|bcrypt, cost 11|Slow salted password verification. Login and bearer session validation use distinct mechanisms.
+|HMAC-SHA256|Server-side verification of test checkout callbacks and webhook payloads with separate secrets.
+|SecureRandom|Session bytes and enrollment code generation. Random nonces tie fresh challenges to one operation.
+|X.509 and PKCS12|Certificates and private-key containers for HTTPS and issuer provisioning. Optional Android attestation evaluates a separate certificate chain.
+|Encoding|Bounded ASCII fields, dot separators and URL-safe Base64 carry binary values. Encoding is reversible and supplies no confidentiality.
+*How the verifier checks the signed body
+@b/protocol/PeerProof.java 62 68
+The shared protocol code runs on Android and in the backend. Both sides can reject a substituted key, changed signed body or invalid signature using the same parsing rules.
+# Offline mobile number matching
+The payer types the receiver’s ten digits. There is no live directory query while disconnected. A recent issuer credential lets the payer compare the number with a device that is physically present.
+@b/protocol/PeerProof.java 154 172
+*Follow one identity check
+-1|While online, an authenticated device refreshes its checkpoint. The issuer looks up the stored profile and binds a commitment to the owned device certificate.
+-2|The M1 proof contains a certificate hash, a domain-specific hash of that binding and the mobile number, and the issue time. The issuer signs it. Its lifetime is 24 hours.
+-3|The receiver includes that proof in an R2 request. The payer verifies the issuer, certificate, signature, time and locally recomputed commitment before approval. The signing path checks again.
+-4|A different number cannot unlock the payment review. Ask the intended receiver to show the original request QR if discovery selected another wallet.
+!A captured commitment could allow guessing a number. It is not an anonymous identity or evidence of current SIM ownership. Use only fictional lab profiles.
+~Read the Android review check|a/PhoneState.kt#L105-L114
+## Signed offline exchange
+# Read the message chain
+Imagine the phone passing a signed invoice, then a signed promise against a reservation, then a signed receipt. Each later step identifies the exact earlier evidence. Changing the amount in the invoice would change what the payer signed.
+>R2   Request/Receiver to sender|P1   Payment/Sender to receiver|A1   Receipt/Receiver to sender|S1   Settlement/Issuer to wallets
+|Message|Fields and checks
+|Certificate|The lab issuer binds a device UUID, account alias, public key and expiry. Each phone pins the same issuer key.
+|Grant|A signed ID, device, amount, issue and expiry. The grant must belong to the payer’s device and be eligible.
+|R1 or R2|Unique purchase, integer paise, timestamp and receiver certificate. Mobile R2 adds the signed M1 proof. R1 preserves the older lab flow.
+|P1|Hash of the exact request, time, payer certificate and grant. The payer signs after reviewing. Payer and receiver must differ.
+|A1|Hash of payment and acceptance time. The receiver signs within the request window and before grant expiry.
+|S1|Journal, purchase, amount, payment hash and receipt hash. The issuer signs the result for independent wallet verification.
+@b/protocol/PeerProof.java 212 221
+The request window is ten minutes. The verifier checks the latest signed exchange time for the age cap. A fresh settlement still needs an unexpired grant. A known committed result can be recovered later.
+# Approval and local consumption
+Before spending, the sender rechecks the invoice, number and eligible grant. The Android platform asks for a strong biometric or device credential. RELAY binds that prompt to the review the user actually saw.
+@a/PhoneState.kt 124 131
+*Why a restart cannot simply free the grant
+The next state includes the signed payment and removes the selected grant in the same snapshot. The wallet persists that transition before offering the payment for delivery. Displaying a QR or opening a socket is a later step.
+@a/PhoneState.kt 141 152
+*What the receiving wallet remembers
+The receiver verifies the payment, creates the receipt and records the accepted grant ID with an expiry. The local set is bounded to 4,096 retained IDs. A different disconnected receiver cannot see that set.
+!Cancelling the prompt leaves the grant available. Losing the connection after signing leaves it consumed locally. Recover the saved payment in the second case.
+# Encrypted state and trusted time
+The phone stores a versioned wallet snapshot in Room. The storage key is a 256-bit AES key generated through Android Keystore. The signing key is separate and requires per-use authentication.
+@a/SnapshotCipher.kt 9 22
+GCM authenticates both ciphertext and the associated version string. The first 12 bytes carry the random IV. Decryption checks the 128-bit tag. An independent revision floor helps detect an older snapshot. Restoring both copies together remains a residual risk.
+*Clock confidence
+@a/Recovery.kt 20 26
+A signed checkpoint binds server time, a nonce, the device and optional grant state. Android adds elapsed time since the anchor. A reboot, decreasing ticks, a full day of elapsed time or a wall-clock difference above 60 seconds demands another trusted refresh.
+!A pending signing review is single-use and expires after 90 seconds. A changed wallet revision or changed review invalidates it. Never clear storage to fix a clock or revision error.
+~Inspect the approval checks|a/Recovery.kt#L28-L60
+# Bluetooth and QR transport
+The protocol accepts a bounded 10–1,400 character text frame. A mobile request advertises a generic marker. A reply can use a five-character reference to select a candidate. Neither a discovery hint nor a paired device name authenticates a transaction.
+*Bluetooth Classic over a paired RFCOMM socket
+@a/Frame.kt 28 38
+The writer waits for the complete 43-byte encoded digest echo. This prevents an early close from appearing to be successful delivery. The phone must still validate the signed request, payment or receipt.
+*Bluetooth Low Energy
+@a/GattFrames.kt 9 17
+GATT divides data into up to 17 payload bytes plus a sequence byte and two length bytes. The reader checks order, total and chunk size. Paired GATT requires link encryption with MITM protection. The separate nearby search uses LE advertising and L2CAP.
+!The strict GATT trial failed authentication on the emulator. Stop Bluetooth and scan the original frame with QR. Keeping the purchase ID and signed bytes unchanged is the safety property.
+~Read the paired GATT transport|a/BondedGatt.kt
+# Settlement and double spending
+At reconciliation the issuer decides which valid claim consumes the grant. Two isolated receivers could already have accepted conflicting claims.
+@b/PeerTransfers.java 131 139
+*Inside one transaction
+-1|Check the caller is a participant. Exact evidence already posted returns the stored result. Otherwise verify the full bundle, lock both owners in sorted order and look again.
+-2|Lock the grant row. Check its owner, signing device, stored token, trust and expiry. Reject closed grants. Inspect a prior winner before writing a new posting.
+-3|Insert one peer posting and release only the unused portion of the hold. Database constraints require one decision per grant and consistent balanced legs.
+@b/PeerTransfers.java 152 159
+If a verified claim changes purchase, receiving device or amount against a spent grant, quarantine the payer’s key. A changed signature for the same intent cannot automatically blame the payer. Risk evidence survives this rejection without another sale.
+!The tested guarantee is a single issuer settlement. A receiver who releases goods before synchronization accepts residual offline risk.
+# Recover interrupted transactions
+Recovery begins by asking which evidence each participant already has. A timeout describes a missing answer. It says nothing about whether an earlier write committed.
+|Last durable evidence|Action that preserves the original purchase
+|Hold saved, reply lost|Retry original reservation. Keep the same signed request and UUID.
+|R2 only|Show or scan the same request while fresh. An unpaid expired request may be archived. Check for a signed payment before starting over.
+|P1 saved on payer|Share the same payment again. Switch between Classic and QR if needed. Never sign a second sale to replace a missing response.
+|A1 only on receiver|Show the saved receipt again or reconnect the receiver first. The payer can later check the server for the original receipt.
+|Commit reply lost|A participant resubmits the same evidence or checks purchase status. Verify the returned issuer proof and original journal.
+|Expired open hold|Keep the funds reserved. After expiry plus at least one hour, use the reviewed closure path if eligible. A device clock cannot issue a refund.
+|Verified conflict|Stop retries. Review the evidence in Operations. Acknowledging a review does not move funds or remove key quarantine.
+*How a wallet confirms the result
+@a/PhoneState.kt 154 162
+The wallet matches purchase and payment hash, checks the receipt if already present and verifies the issuer proof. Only then can it clear the visible exchange and record the journal in history.
+# Retry scheduling and reporting
+A payment can be waiting on the phone, already decided by the issuer, or waiting to be reported. These are separate queues. The reporting worker cannot authorize another payment.
+*Android retry behavior
+-1|Save pending and continue parks eligible signed exchanges. Up to eight can be queued. Each outgoing purchase needs its own grant. Resuming a queued record uses its original evidence.
+-2|Automatic checks begin after eight seconds with a session. Network failures and missing receipts double the wait up to two minutes. Invalid evidence or conflicts stop retries.
+-3|An unlocked signed-in process may drain existing evidence in the background for up to two minutes. It cannot sign a new purchase unattended. Process death requires sign-in again.
+*Issuer outbox
+@b/DecisionOutbox.java 24 33
+The final decision and its reporting obligation commit together. A worker selects up to 100 pending records, skips locked rows and records delivery by journal. A matching prior delivery lets it mark the work complete safely.
+!If reporting stalls, inspect pending deliveries and worker traces. Replaying a notification should never call the financial posting service again.
+~Database definition of the decision outbox|s/V7__decision_outbox.sql
+# Device trust and key lifecycle
+The standard emulator lab accepts unattested keys. This is sufficient for a functional exercise. Strict mode separately checks a fresh challenge and a certificate chain against configured trust roots, status information and an approved app signer.
+@b/AndroidTrust.java 116 132
+*What the highlighted checks mean
+-1|Reject duplicate authorization tags and incompatible authentication settings. Require a hardware-enforced generated key origin, per-use authentication and verified, locked boot.
+-2|The server binds the leaf public key, package and signer to the enrollment. It can recheck root, app approval, status and expiry on later operations.
+-3|New device certificates last up to 30 days. Renew with a new challenge. Planned rotation needs both old and enrolled successor signatures and no unresolved outgoing allowance.
+-4|For a lost phone use the revocation path on the designated lab account. This ends sessions and can prevent outstanding evidence from settling. Reconcile before planned retirement.
+!Synthetic attestation tests check parser and policy behavior. They do not establish a physical phone’s hardware assurance. Use the physical verification plan at the end.
+~Android Developers   •   Verify hardware-backed keys|https://developer.android.com/privacy-and-security/security-key-attestation
+# Audit, review and monitoring
+The ledger records movement. Security events record observations. A reviewer can acknowledge an event without changing a financial journal. A correction uses a new compensating record.
+@s/V6__peer_security.sql 14 20
+Each event contributes to a SHA-256 chain for its owner. The next seal includes the prior digest and a consistent representation of selected fields. A read-only view can flag broken links. A fully privileged party able to replace an entire chain is outside that protection.
+|Observation|Where to look
+|Incorrect balance|Group ledger_entries by journal. Check both counterparties, outstanding holds, returned change and unmatched mobile wallet amounts.
+|Risk hold|Inspect outstanding reviews, expired open grants and quarantine. An unacknowledged qualifying conflict or attestation event can freeze activity.
+|Slow sync|Use the traceparent response ID to locate sync and local delivery in private server logs. A trace identifies a request, never payment authority.
+|Pending delivery|Compare peer_outbox and peer_delivery. The durable financial result should remain unchanged.
+*Observe the prepared simulation
+$curl.exe --noproxy "*" -fsS http://127.0.0.1:8080/internal/metrics
+$node.exe scripts/check-api.mjs
+Metrics are opt-in. The defense launcher enables them on local desktop HTTP. Prometheus can scrape aggregates and Grafana displays eight provisioned panels in the disposable container lab. Keep these endpoints on loopback.
+~Read the monitoring and container setup|docs/architecture/operations.md
+## Website operating guide
+# Restart the lab on this laptop
+Use the existing Windows checkout if possible. The prepared launcher expects ignored tools, database files, local keys, dependency caches and Android SDK components. They are intentionally absent from the public repository.
+*Before the presentation
+$Set-Location C:\Offline-CBDC
+$git status -sb
+$git log -1 --oneline
+$node.exe --version
+$npm.cmd --version
+Use a fresh PowerShell window for each long-running program. Start from the same project root in every window. Keep the server’s credentials out of all other processes.
+|Window|Command and confirmation
+|1   API|./scripts/defend.ps1 -Serve starts the database if needed and packages the local service. Wait for ports 8080 and 8443.
+|2   Website|npm.cmd run website starts the customer experience at http://127.0.0.1:5173/
+|3   Operations|npm.cmd run dashboard starts the separate console at http://127.0.0.1:5174/
+|4   Experiments|./scripts/defend.ps1 -Emulators runs the demonstration. For a shorter replay and audit without guests, omit -Emulators.
+*Verify the mode before entering data
+$Invoke-RestMethod http://127.0.0.1:8080/api/mode
+Expect SIMULATION. The website alone can still demonstrate guest interactions if no issuer is running. The web member, operations and signed Android paths require their appropriate services.
+!End each running command with Ctrl+C. After the API has stopped and no other local tests need PostgreSQL, use ./scripts/database.ps1 stop. Preserve the original cluster and keys.
+~Open the defense launcher|scripts/defend.ps1
+# Recover on a new workstation
+A Git clone gives you code, tests, images and reports. It cannot restore private keys, enrolled wallet identities, historical accounts or untracked SDK caches. Use a new disposable lab when the original environment is unavailable.
+*First checkout and web dependencies
+$git clone https://github.com/abhishekpatil324/Offline-CBDC.git
+$Set-Location Offline-CBDC
+$npm.cmd ci --ignore-scripts
+$npm.cmd run website
+Install Git, Java 21, Node 24, npm 11 and Chrome. For the backend use a dedicated PostgreSQL 17 instance. The following Docker option assumes Docker Desktop and a brand-new project volume. Store its generated password privately for future runs.
+$ $env:RELAY_DB_PASSWORD = [guid]::NewGuid().ToString()
+$docker compose -f infrastructure/compose.yaml up -d --wait
+$Set-Location backend
+$.\mvnw.cmd verify
+$.\mvnw.cmd spring-boot:run
+That starts the basic API. For the signed phone lab, stop the basic server before starting a properly provisioned issuer. The original Windows scripts expect a different local .tools layout.
+*For the full phone environment
+-1|Use a dedicated P-256 simulation issuer under the peer alias and a separate phone TLS certificate under the phone alias for 127.0.0.1. Keep both PKCS12 files and passwords on the host.
+-2|Provision the phone server certificate before building the APK. Only its public .tools/phone-tls.der is embedded. Build with SDK 35. For emulators also install the AOSP API 31 default x86_64 image and configure acceleration.
+-3|Re-create the Maven and Gradle caches before using offline build switches. The project-local Windows launcher assumes these exact tools. Follow the provisioning document for alternate setups.
+~New machine setup and issuer instructions|docs/architecture/phone-transfers.md
+~Database and Docker setup|README.md#local-setup
+# Explore the landing page
+%website.png|314|The desktop welcome screen. Open wallet is at the top right. The lower controls change the card finish and start a payment.
+-1|Open http://127.0.0.1:5173/ in Chrome. Let the pool, blossoms, wordmark and card arrive. Press Escape, scroll or use the skip control if presenting on a tight schedule.
+-2|Tap the pool to generate ripples. Drag or tap the card, or use arrow keys. Select a finish and open the wallet to show that the chosen visual carries through.
+-3|Scroll through the guided examples for an overview. For a live walkthrough, go directly to Open wallet or Send money. The circular control replays the introduction.
+*How the effect works
+The spring.ts Canvas routines coordinate the pool, stones, waves, drifting elements and blossoms. CSS handles arrival timing and responsive composition. The visual layer supports reduced motion and can be interrupted without authorizing a payment.
+~Run the local welcome page|http://127.0.0.1:5173/
+~Inspect the drawing and input handlers|w/spring.ts
+# Guest wallet and QR input
+%wallet.png|293|The guest card, activity list, three payment methods, amount controls and payment method selector.
+-1|Choose Scan & Pay and allow the camera or choose a QR image. Use a disposable test URI such as upi://pay?pa=demo@bank&am=12.75&cu=INR. No provider is contacted.
+-2|Alternatively choose UPI ID and enter demo@bank. Review the address and amount. Mobile Number opens member sign-in. These routes have different behavior.
+-3|Choose a preset or type the amount. Select the intended payment method, inspect the final amount and press Send only when ready. Open Activity and select the receipt.
+*What is validated?
+The parser requires a UPI payment URI for the QR route. It rejects oversized input, duplicate address, currency or amount fields, fragments and non-INR currency. A provided amount must parse as positive paise. The activity label masks the recipient.
+!A guest QR is a UPI-style input demonstration. A signed Android QR carries RELAY protocol data. They are not interchangeable.
+~Read the payee parser|w/recipient.ts
+# Read the wallet screens
+%balance.png cash.png receipt.png|346|Left to right — balance details, demo cash selection and an example settled receipt. These are independent browser examples.
+*Balance and cash controls
+-1|Open Details on the wallet card. Compare spendable and held amounts. Select a held item to inspect its receipt. The eye control hides the visible balance during a presentation.
+-2|Open Count cash. Tap ₹50 and ₹200 to total ₹250. Undo removes the most recent note. Use copies the amount into the form. No transfer occurs until Send.
+-3|Open an Activity entry. Read the amount, status, recipient label, method, creation time and purchase ID. A pending receipt and a settled one carry different evidence.
+*Guest limits
+The local guest wallet starts with ₹5,000, permits demo funding online up to ₹10,000 and uses a ₹500 offline ceiling reduced by outstanding holds. These values are distinct from the funded mobile wallet’s ₹2,000 combined limit.
+~Inspect the guest state machine|w/wallet.ts
+# Demonstrate a missing receipt
+This exercise uses a browser without Android hardware. It is useful during a short presentation or while the emulators boot. Describe it as a simulated fault.
+-1|In the guest wallet choose a disposable UPI ID and a small amount. Switch the payment method to Bluetooth or QR code. Enable Simulate a lost receipt and send once.
+-2|Write down the visible purchase ID privately. Reload the same browser profile. Select the unresolved entry. A second payment is blocked while the earlier receipt remains uncertain.
+-3|Choose recovery on the other channel. If still offline, the entry becomes pending. Reconnect to settle. Compare the purchase ID and verify a single debit in Activity.
+@w/wallet.ts 57 65
+*Why the state survives reload
+@w/store.ts 17 26
+IndexedDB reads and writes the wallet inside one transaction. A stale tab that reviewed a different revision must refresh. Clearing site storage resets this guest demo. Member balances remain in PostgreSQL.
+!This test proves local state transitions. Use the paired Android experiment to demonstrate an actual signed exchange.
+# Register two mobile accounts
+%mobile.png wallet-mobile.png member-phone.png|321|Phone-width website views — welcome, guest wallet and signed-in member. These are browser captures. The Android signing screens are separate.
+-1|Open the member wallet in two independent browser sessions. A normal Chrome profile and an incognito window are convenient. Choose Mobile Number or Sign in, then Create account.
+-2|Enter two distinct fictional ten-digit Indian numbers beginning 6–9, separate test names and unique disposable passwords. The web form accepts +91. Android uses just ten digits.
+-3|Each new account receives ₹5,000 once. Sign out and back in to show that the balance persists. A reload may require another login. Registration does not establish SIM ownership.
+-4|Keep both sessions signed in for a new online send. If the recipient signs out of only one of several sessions, another live session can still satisfy the presence rule.
+!Use fictional profiles only. The demo enrollment file is delivered on the workstation. No real SMS is sent.
+~Open the local wallet|http://127.0.0.1:5173/#wallet
+# Fund, send and return money
+*Exercise A   Fund an offline wallet
+-1|In the payer’s member view choose Fund offline wallet. Enter ₹750 and confirm. The account moves from ₹5,000 to ₹4,250 and Offline wallet from ₹0 to ₹750.
+-2|Open Balance details and choose Return to account to reverse an unreserved amount. If you return ₹100, available becomes ₹4,350 and offline becomes ₹650. Restore ₹750 before the two-grant exercise.
+*Exercise B   Make a separate online transfer
+-1|Use a fresh pair of accounts to keep the earlier numbers reproducible. Type the receiver’s number and press Check number. Verify the name. An unknown number returns the unregistered result.
+-2|Enter ₹150.75. Choose Account or Offline wallet as the funding source. Select Review payment. Confirm both parties and the amount before the final Send.
+-3|Look in both users’ activity for the same journal. From two fresh ₹5,000 accounts, an account-funded transfer leaves ₹4,849.25 and ₹5,150.75. If the response is missing, use Retry original transfer in the same tab.
+|Test|Expected behavior
+|Signed-out receiver|End every recipient session. A new payment fails. Sign the recipient in again and repeat the lookup.
+|Unknown or own number|Registration or self-transfer validation stops the send.
+|Insufficient funds|Choose a funded source or reduce the amount. Reserved value cannot be spent through the website.
+|Website offline|A member send needs a server check even when OFFLINE is selected. Use the prepared Android wallet for a disconnected exchange.
+!Avoid a second click on a new purchase after an ambiguous result. Reconcile the previous ID first.
+~Follow the web member flow in source|w/MemberWallet.tsx
+# Operate the dashboard
+%dashboard.png|303|Operations console in simulation mode. The merchant exercise and ledger appear together. Detailed peer views depend on account and issuer configuration.
+-1|Open http://127.0.0.1:5174/. Verify SIMULATION. Create a disposable lab account. Use a 3–40 character lowercase username with digits or underscores and a disposable 12–64 character printable password.
+-2|Reserve ₹150. Send via BLE. Choose Accept and lose ACK. The simulated merchant has accepted while confirmation to the payer is missing.
+-3|Refresh, sign back in and recover via QR. Sync the merchant twice. Find one SETTLE journal. Trigger the refund and inspect the new compensating movement.
+-4|In the signed lab, inspect the account’s device status, grant exposure, review events, ledger checks and processing times. The guest browser’s IndexedDB activity never appears here.
+!Reserve, acceptance, settlement and refund are separate events. Do not count the reservation or compensating refund as a duplicate sale.
+~Open local Operations|http://127.0.0.1:5174/
+## Android operating guide
+# Try Android on a single device
+The first Android screen is a local demonstration. It has its own ₹5,000 total and its own state machine. It is useful for showing the interface and recovery logic without a second phone.
+-1|Install the wallet debug APK using the device setup instructions. Open the regular demo screen. For this first exercise stay on the home screen.
+-2|Choose a fictional recipient through one of the available controls. Enter ₹150. Choose Bluetooth or QR code and enable Simulate a lost receipt. Press Send once.
+-3|Show the missing receipt. Recover via the alternate channel. Tap Reconnect merchant and settle, then Retry sync. Confirm that the displayed amounts do not change on the second sync.
+@a/Wallet.kt 43 57
+*What the local function guarantees
+Reserved value moves to collected only on the first sync. The state requires available + reserved + collected to remain 500,000 paise. After this example, available is ₹4,850, collected is ₹150 and reserved is zero. The local offline maximum per payment is ₹500.
+!Tap Done to leave the receipt. Choose Two-phone transfer · Offline lab for the separate issuer-backed experiment. The single-device demo cannot establish a peer’s identity or send to a bank.
+~Inspect the Android home screen|a/MainActivity.kt
+# Run the two-emulator experiment
+For the strongest available demonstration without physical phones, use the prepared Windows installation. The virtual devices are AOSP Android 12, API 31, with independent wallet processes and test accounts.
+*Window one   •   service
+$Set-Location C:\Offline-CBDC
+$./scripts/defend.ps1 -Serve
+Wait for the simulation API on port 8080 and the certificate-protected phone listener on 8443. Leave this window running. If it is already running from the website guide, reuse that process.
+*Window two   •   demonstration
+$Set-Location C:\Offline-CBDC
+$./scripts/defend.ps1 -Emulators
+The command checks API contracts, replays signed transfers, builds debug and test APKs, starts the guests, runs interrupted payments, audits the database and evaluates policy. The prepared runner starts hidden emulators. Present the terminal output and diagrams.
+|Prerequisite|What to check
+|AVD and ports|Free host ports 5560–5563. The guest names are RelayLab5560 and RelayLab5562. Do not reuse a personal or running emulator.
+|Android image|AOSP system-images;android-31;default;x86_64 plus an accelerated emulator. Keep the project SDK and Gradle caches.
+|Issuer|The public fingerprint in the current server log must belong to the running lab. Never copy private server credentials into the test shell.
+|Expected finish|Two matching purchases, sender 4539.00, receiver 5461.00 and no ledger anomalies. The database audit count can grow.
+!Use -Emulators -RequireLowEnergy only for the separate strict LE experiment. The reviewed build failed that radio requirement even though QR recovered the sale.
+~Inspect the emulator launcher|scripts/virtual-phones.ps1
+# What the host actually tests
+The runner uses a separate instrumentation APK on disposable guests. It transfers rendered QR image files through ADB, restores the app across process stops and compares received evidence. ADB is a host test channel throughout.
+|Stage|Evidence to explain
+|Preparation|Create two fictional mobile accounts, fund the sender and enroll through the local code channel. The phones hold separate keys and refresh time.
+|Pairing|Compare numeric pairing codes on both AOSP guests and verify their saved bond. Require the selected paired device.
+|Disconnect|Remove API forwarding, enable airplane mode and disable Wi-Fi and mobile data. Bluetooth can be re-enabled locally.
+|Negative cases|Try a wrong number and a one-paisa change. Cancel an approval. Both grants must still be available.
+|First purchase|Use the received RFCOMM request, payment and receipt. Compare the frame digests and identity, then reread the same receipt by QR after restart.
+|Second purchase|Use the QR route and deliberately lose the return receipt. Reconnect the receiver before the payer.
+|Recovery|Query the original payment, verify issuer confirmation and compare both journal IDs on both wallets.
+*Evidence to point to on screen
+$Verified request over paired RFCOMM
+$Verified payment over paired RFCOMM
+$Verified receipt over paired RFCOMM
+$Two purchases and matching journals. Sender 4539.00, receiver 5461.00 simulated INR.
+These are excerpts from the recorded standard run. They establish delivery on paired emulators. They do not measure real phone radio range, camera scanning, fingerprint sensors or secure hardware.
+~Open the host-side test driver|scripts/virtual-exchange.mjs
+~Open the Android instrumentation test|android/app/src/androidTest/java/dev/offlinecbdc/relay/VirtualRun.kt
+# Prepare two physical phones
+This is a future acceptance procedure. No physical phone passed it in the recorded experiment. Use two trusted test phones with screen locks. QR needs Android 11 or later. Use Android 12 or later for the lab’s Bluetooth controls.
+-1|Start the issuer on the host with -Serve. Register two new fictional member accounts on the website. Fund the sender with ₹500 for the single-payment walkthrough. Leave the receiver at ₹5,000.
+-2|Enable Developer options and USB debugging on both test devices. Connect data-capable USB cables. Accept the debugging prompt only for your trusted workstation.
+-3|In a fresh PowerShell window at the root, check the devices and build after provisioning the phone certificate. The first build may need dependency downloads.
+$. ./scripts/local.ps1
+$./scripts/phones.ps1 preflight
+$./.tools/gradle-8.11.1/bin/gradle.bat -p android :app:assembleDebug
+$./scripts/phones.ps1
+-4|The first check reports capabilities. The final status command prints local serials. Keep them private. Replace the two placeholders below with the actual serials, payer first.
+$ $phones = @('sender-serial','receiver-serial')
+$./scripts/phones.ps1 connect -Serial $phones -Install
+-5|This installs the wallet debug APK with data retained and maps only TCP 8443 back to the host. Resolve any unexpected old mapping before proceeding. Never install the instrumentation test APK on a personal device.
+!The browser connection toggle has no effect on the phones. Unplug both devices and disable network access only after enrollment, refresh and reservation.
+~Read the physical device helper|scripts/phones.ps1
+~Detailed two-phone lab instructions|docs/architecture/phone-transfers.md
+# Enroll and reserve on Android
+The protected Android activity uses FLAG_SECURE. This is a control-by-control walkthrough using the app’s labels. The mobile website screenshots in the previous chapter show a different interface.
+*On both phones while online
+-1|Open RELAY and choose Two-phone transfer · Offline lab. Enter the registered ten digits and password. Choose Sign in. Create account on the legacy lab username route does not create the mobile profile.
+-2|Compare the entire issuer fingerprint with the trusted computer’s startup line. Stop if it differs. Do not accept a different key to clear an error.
+-3|When Enrollment code appears, the local operator privately opens the matching file in .tools/enrollment-inbox. Match the last four digits. Enter all six code digits including leading zeros.
+-4|Choose Fingerprints match · Enroll. Confirm with the device lock or strong biometric. Choose Refresh balance on both phones to obtain fresh time and short-lived credentials.
+*On the payer only
+-5|Choose Reserve ₹500.00 offline on the fresh funded account. Confirm it. The displayed value depends on the policy and unreserved wallet funds. If interrupted, choose Retry original reservation.
+-6|For a Classic run, pair the two devices in Android Settings and compare their numeric codes. Allow Nearby Devices. For QR, grant camera permission only to the wallet when scanning.
+-7|Unplug both phones. Disable mobile data and Wi-Fi. Keep Bluetooth enabled only for the radio trial. Both wallets must now rely on saved evidence.
+!With a fresh ₹500 load and one full grant, the payer has ₹4,500 available, ₹0 in the unreserved offline bucket and ₹500 reserved. The receiver still has ₹5,000.
+@a/PeerActivity.kt 266 273
+# Make one nearby payment
+Use ₹150.75 for the first physical trial. Put the phones side by side. Say “receiver” and “payer” while you point, because the direction switches after each message.
+|Step|Receiver’s phone|Payer’s phone
+|1   Request|Enter 150.75. Tap Receive · Create signed request. Confirm the device prompt.|Enter the receiver’s ten digits in Recipient mobile number.
+|2   Exchange R2|Tap Share via Bluetooth, choose the other paired device and Classic. Alternatively display the request QR.|Tap Find via Bluetooth and select the receiver’s Classic entry, or Scan request QR.
+|3   Approve|Wait for the payer’s response. Keep the original request open.|Check the intended number, receiver and amount. Choose Confirm and sign. Authenticate on the device.
+|4   Exchange P1|Read the payment via Bluetooth or scan the payer’s payment QR. Verify the payer and amount.|Share the signed payment via Bluetooth or show the payment QR.
+|5   Accept|Confirm and sign to save a receipt. The incoming ₹150.75 remains pending.|Wait for the receipt. A successful Bluetooth read alone is insufficient.
+|6   Exchange A1|Share the receipt via Bluetooth or leave its QR visible.|Read the receipt via Bluetooth or scan the receipt QR. Compare the purchase identity.
+*When the link fails
+Tap Stop Bluetooth on the active side. Keep the saved evidence visible. Select Scan request QR, Scan payment QR or Scan receipt QR on the other phone, whichever matches the current step. Never replace the purchase to resolve a timeout.
+!The receiver’s request is valid for ten minutes. If a payment has already been signed, preserve it and check its state before discussing any new attempt.
+~Inspect the mobile request, payment and receipt paths|a/PhoneState.kt#L94-L163
+# Reconnect and prove recovery
+For a deliberate failure trial, omit the last receipt handoff. The receiver retains the signed receipt. Close and reopen the payer’s wallet without clearing app storage. Reconnect the receiver first.
+*On the host, using the existing phone list
+$./scripts/phones.ps1 connect -Serial $phones[1]
+Sign back in on the receiver if needed. Leave the lab open for auto-sync or tap Sync this purchase. Wait for the issuer journal. If the grant has expired or a review is required, preserve the evidence and stop the ordinary success demonstration.
+$./scripts/phones.ps1 connect -Serial $phones[0]
+Reopen the payer’s lab. Use Check server for receipt if the receipt was missed, or Sync this purchase if it was saved. A signed issuer response lets the payer recover the accepted receipt and the original journal.
+|Single-payment check|Expected result on fresh accounts
+|Receiver|₹5,150.75 available. Receipt now matches the posted purchase.
+|Payer|₹4,849.25 available. ₹349.25 returned as unused change from the ₹500 hold. No remaining reservation for that grant.
+|Both|Same purchase ID and same settlement journal. Total ₹10,000. A second sync must not create another debit.
+|Private test notes|Build, Android version, phone models, transport, interruption point and balance changes. Keep raw evidence and IDs private.
+*Close the lab
+$./scripts/phones.ps1 disconnect -Serial $phones
+End server sessions on both phones. Disable USB debugging and remove the trusted computer authorization if no longer needed. Keep the lab state until all pending evidence has been reconciled.
+!Do not use Revoke device as a sign-out button. A revoked device may lose the ability to settle unresolved payments.
+## Verification and rehearsal
+# Merchant checkout in test mode
+%test-checkout.png test-checkout-mobile.png|233|Existing simulated checkout screenshots on desktop and at phone width. The second image is a responsive web view. Neither image is a bank statement.
+This optional exercise uses a separate backend mode. Keep it out of the main offline demonstration. The recorded software checks used test fixtures. A credentialed provider transaction was not verified in the final run.
+-1|Stop the simulation API on port 8080. Keep a dedicated local database running. Use a fresh terminal and the built backend. The launcher prompts privately for test credentials.
+$. ./scripts/local.ps1
+$./scripts/checkout.ps1
+-2|Run npm.cmd run dashboard in a different terminal. Open Operations and confirm the Test Mode label. Create a separate disposable account. Use test instruments only.
+-3|Enter ₹1–₹10,000. Choose Create test order and then Pay in Test Mode on one device. Choose Check status. If interrupted, use Recover saved request and retain the original purchase.
+-4|After capture, request Full refund for a test case and check until processed. Use Check settlement report for the matching date. A report may be unavailable in this environment.
+!Return to the simulation by stopping the test process and restarting -Serve in a fresh window. Check /api/mode before continuing the demo.
+~Detailed checkout setup and test instructions|docs/api/checkout.md
+# Provider verification and recovery
+A merchant order, a captured payment, a refund and a report match are different events. The adapter separates them from the signed wallet and never issues an offline allowance from a provider transaction.
+@b/Razorpay.java 35 48
+-1|Persist a local receipt UUID before the external order call. Only the initial insert can initiate creation. If the reply is missing, look up that same receipt. An unknown result stays unresolved.
+-2|Verify callback HMAC using the stored order ID and payment ID. Verify webhook signatures over the raw payload with the separate webhook secret. Deduplicate accepted events and fetch provider state independently.
+-3|Verify amount, INR, order and payment identity. Authorization alone is pending. Unexpected multiple captures or partial refunds require review. Recover a refund using its original idempotency key.
+-4|A settlement report lookup matches the provider’s entry. Bank statements, fees, disputes and complete reconciliation remain separate work.
+*Optional Android checkout module
+$Set-Location android
+$.\gradlew.bat -Pcheckout :checkout:testDebugUnitTest :checkout:assembleDebug
+Only the separate checkout app includes the gateway SDK. Its USB test path uses 8080. Do not give the signed offline wallet that mapping. Use the linked dedicated procedure on a separate test device.
+~Checkout app installation and cleanup|docs/api/checkout.md#android-checkout
+# Regression tests and CI
+The figures are a snapshot of the reviewed software run at e54bde7. They combine several different environments. A passing CI job alone does not reproduce the two-phone demonstration.
+|Layer|Recorded outcome|How to repeat
+|Backend|45 passing tests, isolated PostgreSQL 17.|Set disposable database variables and run Maven verify from backend.
+|Android|23 JVM tests with local API, two debug APKs, 0 lint errors and 5 warnings.|Build the wallet and test APK. Enable peerLab with the issuer available.
+|Web|9 Vitest checks and 14 browser scenarios. Both builds passed with a bundle size warning.|Run npm test, build and the four listed Playwright specs.
+|API and CI|30 documented simulation routes, guest Operations denied. Ledger, wallet and dependencies jobs passed.|Run check-api.mjs on loopback. Inspect GitHub Actions for the exact hash.
+*From the repository root in the prepared test environment
+$npm.cmd test
+$npm.cmd run build
+$ $env:RELAY_PEER_LAB = 'true'
+$npm.cmd run e2e -- mobile.spec.ts site.spec.ts peer.spec.ts console.spec.ts
+$node.exe scripts/check-api.mjs
+Use separate, disposable test services. Browser tests can regenerate screenshots. Check the diff before committing. Point RELAY_DB_URL, RELAY_DB_USER and RELAY_DB_PASSWORD at a disposable cluster before backend verification.
+$Push-Location backend
+$mvn.cmd -o "-Dmaven.repo.local=$PWD/../.tools/m2" -B verify
+$Pop-Location
+~Review the exact GitHub Actions run|https://github.com/abhishekpatil324/Offline-CBDC/actions/runs/51973157224
+~Complete commands, Android build flags and earlier runs|docs/research/milestones.md#final-software-checks
+# Replay, failures and restore drills
+The goal is consistency under repeated delivery. Replaying an old request exercises a different path from creating a new purchase. A loopback retry rate cannot predict network throughput for new sales.
+|Experiment|Recorded result and interpretation
+|Repeated payments|Three signed transfers, 1,000 retries in total, 12 workers, three recovered receipts and zero extra debits. Two competing claims were blocked.
+|Retry timing|Integrated mobile run took 1.16 s. Median response 12.6 ms, p95 23.4 ms. About 95% of sampled responses were at or below the p95 value.
+|Fresh settlements|An earlier run recorded 120 distinct journals across ten pairs in 2.007 s. It used a different workload and build. Treat it as historical.
+|Cumulative audit|1,377 journals, 343 peer transfers and 23 mobile postings. No reported anomalies or pending deliveries. This is a lab snapshot, not a fixed count.
+|Crash and restore|Earlier isolated PostgreSQL drill retained 1,000 committed postings and excluded the interrupted write. Named recovery point 1,001. Standby before and after promotion 1,002.
+*Commands behind the evidence
+$node.exe scripts/exchange-drill.mjs
+$node.exe scripts/fresh-payments.mjs
+$./scripts/ledger-drill.ps1 -Transfers 1000 -Recovery
+Run the Node exercises against their prepared lab with the matching inbox and mobile settings. The recovery script deliberately interrupts its own isolated database. Rehearse it separately. Never target the presentation database or a shared database.
+!PostgreSQL replays retained write-ahead log records into separate copies. The experiment demonstrates a fenced local restore and promotion. A live multi-host outage was outside the test.
+~Study the recovery experiment and prerequisites|docs/research/milestones.md#recovery-and-standby-promotion
+# Explain the policy experiment
+The policy study asks how much value remains eligible at each hour of an outage. It also checks a finite state model of competing decisions. It cannot estimate real customer fraud or guarantee every Android interleaving.
+*Calculate the mean usable cap
+|Grant|Fixed total|Adaptive total|Mean per hour
+|₹500|12,000|8,400|₹350
+|₹250|6,000|5,400|₹225
+|₹100|2,400|2,400|₹100
+These totals sum 24 hourly samples. They are not 24 spendable grants. One grant can be consumed only once. A ₹500 permission starts at ₹500 for 12 hourly samples, falls to ₹250 for eight and then to ₹100 for four.
+$12 x 500 + 8 x 250 + 4 x 100 = 8,400
+$8,400 / 24 = 350
+$(12,000 - 8,400) / 12,000 = 30% lower mean eligibility
+*Explain the negative control
+The finite model explored 108 states and 510 transitions including retries. A deliberately weakened version allowed competing winners, and the checker detected them. This shows the checker can recognize that modeled error. The program also evaluated 56 reservation scenarios.
+*Repeat after the backend has been built
+$. ./scripts/local.ps1
+$java.exe --class-path backend/target/classes scripts/PolicyStudy.java
+!If asked “Did fraud drop 30%?”, answer no. The 30% refers to average spending eligibility for a ₹500 grant under uniform hourly sampling. Actual fraud was never measured.
+~Read the experiment driver|scripts/PolicyStudy.java
+~Open the four-page research manuscript|docs/research/relay.pdf
+# Troubleshooting during a demo
+Start with the stage of the last successful action. Preserve the purchase and evidence. Avoid reinstalls, data clearing, fresh IDs or manual database updates as recovery shortcuts.
+|Symptom|First checks and safe action
+|Page cannot connect|Check 5173 for the customer site, 5174 for Operations and 8080 for the desktop API. Verify /api/mode. Open each command in its own terminal.
+|Service will not start|Check for an existing listener. Confirm the local cluster, Java 21, expected caches and local settings. Do not terminate an unfamiliar process.
+|Guest data missing|Use the same browser and origin. An incognito profile can lose its local records when closed. Sign back in for PostgreSQL member activity.
+|Mobile transfer fails|Check normalized digits, different accounts, recipient sign-in and available source balance. A rate limit may require waiting for the next minute.
+|Android cannot log in|Check the authorized USB device, reverse mapping to 8443, issuer process and embedded certificate. Rebuild after certificate renewal. Never disable verification.
+|No code or expired|Check the local launcher and current challenge. The code is requested only when required for new mobile enrollment. Wait 30 seconds before requesting another.
+|Reserve unavailable|Check funded balance, active holds, recent holds, expired open grants, review blocks, trust status and current clock.
+|Wrong number or time|Refresh both credentials online. Confirm the intended receiver’s QR. Refresh trusted time after a reboot. Do not infer account absence from an offline mismatch.
+|Radio unavailable|Check permissions, pairing and same selected method. Switch to the same signed QR if needed. Report strict LE failure independently.
+|No receipt after sync|Reconnect the receiver first. Resolve the original purchase. An expired or disputed claim requires review before any release.
+~Check the original device guide before changing configuration|docs/architecture/phone-transfers.md
+# Your five-minute presentation
+Practice this with a timer. The launcher can take longer than the speaking slot. Rehearse from a cold start and have a prior, clearly labelled run available if the machine is slow.
+|Time|Show and say
+|0:00–0:35|Open the welcome page, then the wallet. “A payment can reach a seller even if the receipt never reaches the buyer. My project asks how to recover without charging twice.”
+|0:35–1:10|Show the mobile accounts and funded wallet. “We set aside value before losing connectivity. Entering a number identifies a nearby enrolled payee through a signed request.”
+|1:10–2:00|Point to the message chain. “The receiver requests, the payer signs, the receiver acknowledges. These messages work across a local connection. Approval is bound to the reviewed amount.”
+|2:00–3:00|Show the paired emulator output. Explain the first Bluetooth payment and second QR payment. “I deliberately lost the second receipt, then let the receiver reconnect first.”
+|3:00–3:45|Show the accounting table. “The sender ends with ₹4,539 and receiver with ₹5,461. ₹289 of unused capacity comes back. The combined total stays ₹10,000.”
+|3:45–4:30|Show replay and audit outcomes. “Repeating the same evidence 1,000 times caused no extra debit. Two competing claims were refused.”
+|4:30–5:00|State limitations. “The issuer settles one claim. A disconnected receiver still bears risk. Physical phone verification and authorized live payments are outside this build.”
+*If the examiner interrupts
+Keep three artifacts open in separate tabs — the wallet, this PDF and the GitHub run. For a code question, click the relevant source capture. For an accounting question, return to Follow ₹461 through the ledger.
+!If the demo fails, show the recorded evidence and label it as a previous run. Never describe the guest connection switch as a physical radio test.
+# Glossary for the presentation
+|Term|Meaning in RELAY
+|CBDC / UPI|Central bank digital currency and Unified Payments Interface. These describe the project context and a QR address format. The lab does not operate either network.
+|Issuer / payer / payee|The authority that signs and settles, the spending party and the receiving party. The issuer in this project is a simulation.
+|Grant / hold|The grant is signed permission to spend once. The hold is value reserved in the ledger to back that permission.
+|ACK / receipt|An acknowledgement. A socket echo shows delivery. A signed A1 receipt proves that the receiving wallet accepted one payment.
+|Idempotency|Repeating the same operation with the same identity and content gives the original financial result without a second debit.
+|Nonce / UUID|A challenge value intended for one use and a unique identifier. A nonce proves freshness in context. A purchase UUID remains stable across retries.
+|MAC / signature|A message authentication code uses a shared secret. A digital signature uses a private key and can be checked with its public key.
+|Attestation|Signed evidence about where a key was generated and what device or application conditions protect it.
+|ADB / APK / AVD|Android Debug Bridge, application package and virtual Android device. The host installs a package and controls disposable guests with ADB.
+|BLE / GATT|Bluetooth Low Energy and Generic Attribute Profile. The paired LE experiment reads and writes secured characteristics.
+|RFCOMM / L2CAP|A serial-style Bluetooth Classic socket and a lower-layer channel protocol used by the separate LE discovery path.
+|WAL / outbox|PostgreSQL write-ahead log for recovery and the application’s durable list of decisions awaiting reporting.
+|p50 / p95|Median latency and 95th percentile latency. Timings describe the measured workload and environment only.
+# Viva questions and short answers
+|Question|Answer in your own words
+|Is this an official CBDC?|No. It is an academic prototype using simulated INR and a local issuer. There is no central bank connection.
+|What is original?|The implemented combination of bounded authorization, nearby number verification, transport-independent recovery and replay experiments.
+|Why is a phone number insufficient?|It identifies an intended recipient. A nearby wallet must supply a verifiable, recent issuer credential and sign the request.
+|Why reserve first?|The server removes capacity from ordinary spending before the device loses contact. An offline signature alone cannot create value.
+|Why PostgreSQL?|Transactions, constraints and deterministic row locks put the final ownership decision in one auditable place. No blockchain is required.
+|Why not exactly-once delivery?|The network can repeat or lose messages. The application makes the financial result idempotent and recovers the earlier result.
+|Can a payer cheat offline?|A compromised or restored phone could show conflicting claims to isolated receivers. One final issuer decision prevents two final credits for the grant.
+|Why use a QR fallback?|It carries the same signed evidence as Bluetooth. Switching transport need not create another purchase.
+|What is immutable?|Posted financial entries and terminal decisions are preserved. Corrections use compensating records. Reporting state may advance independently.
+|Why reduce the cap?|Uncertainty grows during an outage. The trade-off is less eligible value for honest users. Thresholds are experimental.
+|What failed?|The paired BLE emulator path rejected required authentication. QR recovered the payment. No physical result is claimed.
+*Thirty-second interview summary
+“I built a Kotlin and Spring Boot wallet with a PostgreSQL ledger. I tested two disconnected Android emulators, recovered a missing receipt and verified that 1,000 retries caused no extra debits. The key design decision was to preserve one purchase identity across every transport.”
+## Remaining work and evidence
+# Verify mobile numbers properly
+Today’s profile accepts a self-declared number. The optional enrollment challenge exercises a one-time code in a private local folder. It verifies access to the test inbox only. It never contacts a mobile network.
+@b/EnrollmentCodes.java 64 76
+The code is bound to the owner, device and challenge nonce. Expiry is five minutes, verification is limited to five attempts and new issues are spaced by 30 seconds per owner. Replacement, success and process restart invalidate prior codes.
+*Future implementation plan
+-1|Introduce pending and verified profile states with a verification time. Keep the offline lab isolated. In a separately approved environment, use a delivery provider’s sandbox and an explicit user consent flow.
+-2|Bind verification to the intended number, user, purpose and challenge. Use atomic attempt counters and shared rate controls. Limit resends. Invalidate replaced codes. Return generic public errors and keep codes out of logs.
+-3|Reverify number changes, review device or SIM changes and provide a separate recovery method. Revoke stale credentials before issuing a new mobile binding. Plan for recycled numbers.
+-4|Test delayed delivery, duplicate submission, expiry, wrong account, restart, concurrent confirmation and unavailable provider. A successful SMS check proves access at a moment in time, not legal identity.
+~Read NIST guidance on out-of-band verification and telephone risks|https://pages.nist.gov/800-63-4/sp800-63b.html
+# Validate physical phones and BLE
+The immediate engineering priority is a controlled run with two physical Android phones. Record a result for each transport separately. A QR recovery during a Bluetooth run is a successful recovery and a failed Bluetooth delivery.
+|Trial|How to run and decide whether it passed
+|Baseline QR|Scan all three messages with real cameras. Test orientation and lighting. Both devices must report the same issuer journal after reconnection.
+|Paired Classic|Verify the system pairing codes. Select the intended bond on both phones. Require the actual received request, payment and receipt to drive the wallet.
+|Paired GATT|Keep encrypted, authenticated read and write permissions. Check pairing support and reported GATT status. Repeat on a different device pair. Require every frame to arrive without QR.
+|Nearby LE|Test discovery and L2CAP separately with compatible devices. Verify the typed number before accepting a discovered request. Report support independently of GATT.
+|Interruption|Repeat with the link lost after payment, after acceptance and before the commit reply. Restart the app. Require one final journal and one debit.
+|Reboot and time|Reboot a phone before resuming an offline operation. Expect a fresh clock check when the anchor is invalid. Recover saved evidence after trusted refresh.
+|Concurrent reuse|Run the existing signed conflict fixture in the local lab. Verify one winning grant decision, no extra debit and a recorded review for the competing claim.
+*Interpret the recorded LE failure
+The API 31 guest reported GATT_INSUF_AUTHENTICATION with MITM protection required. Preserve that protection. Record the Android build, bond state, direction, interruption point and status for future trials. Avoid sharing identifiers or raw evidence.
+~Android GATT characteristic reference|https://developer.android.com/reference/android/bluetooth/BluetoothGattCharacteristic#PERMISSION_READ_ENCRYPTED_MITM
+~Paired and QR test plan|docs/architecture/phone-transfers.md#paired-transport-checks
+# Prove key trust and recovery
+This work requires genuine device evidence and a separately prepared strict-mode lab. The standard emulator run cannot satisfy it. Use a trusted signer record and authoritative root and status material.
+|Setting or check|Required action
+|Trust roots|Set RELAY_ATTESTATION_ROOTS to the approved X.509 root bundle. Obtain it independently of the enrolling phone. Document its source and planned rotation.
+|Status data|Set RELAY_ATTESTATION_STATUS to the local Android revocation list. The lab requires freshness within 24 hours. Authenticate the source as well as checking age.
+|Approved signer|Set RELAY_ATTESTATION_SIGNER_SHA256 from an independently verified signing certificate. Keep build provenance and verify the expected package.
+|Fresh enrollment|Generate a new challenge. Check the chain, leaf key, challenge, app identity, generated key origin, verified boot and per-use authentication.
+|Negative evidence|Use synthetic fixtures for a stale status list, incorrect app, untrusted chain, duplicate tags, imported key and reused challenge. All should fail safely.
+|Lifecycle|Test certificate renewal, authorized rotation, revocation, lost device procedures and recovery from an app restart. Resolve outstanding payments before planned rotation.
+*Additional hardening before a pilot
+Commission an independent review of key custody, privacy and rollback assumptions. Test backup and restoration on dedicated devices. Document which data can survive a restore. Decide who bears provisional acceptance loss and how disputes are reviewed.
+!A phone advertising StrongBox support does not prove that this particular key is hardware-backed. Keep the certificate evidence and decision separate from the preflight capability result.
+~Android hardware key attestation and revocation|https://developer.android.com/privacy-and-security/security-key-attestation
+~RELAY security assessment|docs/security/assessment.md
+# Boundaries for real money
+The deliverable is a localhost academic simulation. No switch in this project should turn simulated balances into real currency. A provider test account demonstrates a merchant integration boundary. It grants no authority to issue offline value.
+*What a separate future project would require
+-1|Define one proposed product, user group and route. Distinguish online merchant collection, account transfers and offline stored value. Ask an authorized institution which, if any, it can sponsor. Obtain written scope before implementation.
+-2|With the partner and qualified advisers, document custody, onboarding, dispute handling, loss allocation, privacy, monitoring, limits and incident responsibilities. Confirm the applicable rules for that exact arrangement.
+-3|Agree on an issuer contract for reservations, expiry, capture, status lookup, duplicate handling and reversals. Separate external and simulated records. Test uncertainty and reconciliation with approved sandbox fixtures.
+-4|Compare transaction reports with authoritative settlement records. Reconcile fees, refunds, disputes and exceptions. An SDK success message or a matched test report alone cannot establish bank credit.
+-5|Require independent security and operational review, tested device controls, key management, recovery objectives and explicit approvals before any separately governed pilot.
+*What can be shown this semester
+Show the local issuer making an exclusive settlement decision, the separate merchant test adapter, the recovery evidence and the boundary where partner authority would begin. No live money is necessary for these claims.
+!The repository contains a future issuer contract with no active live adapter. Do not publish credentials, solicit funds or describe RELAY as an official retail digital currency.
+~Inspect the issuer abstraction|b/WalletIssuer.java
+~Read the isolated test checkout contract|docs/api/checkout.md
+# Semester countdown and sign-off
+Use this page as a checklist when you return. The dates are relative to your presentation so the plan still works if the timetable changes.
+|When|Work to complete
+|Now|Save this handbook offline. Bookmark the public repository and the passing GitHub run. Keep the prepared workstation, local cluster, tooling and private keys secure. The repository alone cannot recreate an enrolled device.
+|8–12 weeks before|If test phones become available, run the QR baseline first, then Classic and LE separately. Record which devices passed. Begin identity and hardware verification only in an approved test environment.
+|4 weeks before|Run the complete emulator demonstration and software checks. Verify Java, SDK, database, ports and certificate validity. Rehearse a clean setup on a spare machine if available.
+|1 week before|Choose the presentation commit. Re-run the audit, compare measurements, update results and label any residual failures. Keep a sanitized recording and screenshots as backup.
+|1 day before|Test after a laptop restart. Prepare fictional profiles. Keep the exact demo commands ready. Avoid last-minute upgrades. Recheck GitHub access and keep this PDF available without Wi-Fi.
+|Presentation day|Start the services early. Enroll and refresh before disconnecting, with fresh grants. Show the original purchase recovery and balances. Close the sessions and remove test mappings afterwards.
+*Record your final rehearsal privately
+$Build __________    Date __________    Phone or emulator __________________
+$QR ______   Classic ______   LE ______   OTP channel ______________________
+$One matching sale journal per purchase ______   Extra debits ______________
+$Open limitations _________________________________________________________
+!A credible demonstration shows what worked, what failed, and how you know. Keep the recorded emulator evidence separate from later physical results.
+~Open Offline-CBDC on GitHub|https://github.com/abhishekpatil324/Offline-CBDC
