@@ -2,6 +2,15 @@
 
 All measurements here use synthetic accounts and loopback services on one Windows workstation. The two Android guests execute the app in Android 12. The Node clients, database fixtures and finite model run separately. Each experiment has a different workload.
 
+## Razorpay test launcher
+
+Run the [checkout launcher](../api/checkout.md#start-on-the-prepared-windows-laptop) for a merchant-authorized Test Mode check. No live funds or credit to RELAY wallets. The following local checks did not use merchant credentials.
+
+- With a disposable PostgreSQL 17 database on loopback and the environment in [reproducing the audit](#reproducing-the-audit), `mvn.cmd -o "-Dmaven.repo.local=$PWD/../.tools/m2" -B verify` from backend ran 13 checkout tests successfully. The provider was intercepted. Tests include an opt-in empty receipt lookup and rejection of both malformed success and HTTP error responses.
+- `npm.cmd run e2e -- checkout.spec.ts` passed the Chrome checkout scenario with an intercepted API and SDK. It covers original purchase recovery, capture, report matching and a full refund.
+- After `. ./scripts/local.ps1`, `./.tools/gradle-8.11.1/bin/gradle.bat -p android -Pcheckout :checkout:assembleDebug :checkout:testDebugUnitTest :checkout:lintDebug --max-workers=2 --offline` succeeded with up-to-date tasks. The existing unit test report contains two passes. This was a build and lint check without a phone.
+- `./scripts/razorpay-test.ps1 -UseBuiltJar` with a deliberately invalid local key ID started the dashboard on 5174 and dedicated cluster on 15434, rejected the ID before contacting Razorpay and stopped both resources. Credentialed payment and refund verification remain separate.
+
 ## Final software checks
 
 Run the [two-window demonstration](../submission/README.md#run-the-demonstration) after setup. Start `./scripts/defend.ps1 -Serve` and run `./scripts/defend.ps1 -Emulators` in a separate PowerShell process. These are local observations with synthetic funds. Historical experiments below used earlier builds.

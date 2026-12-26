@@ -32,6 +32,20 @@ class Razorpay {
 
     String publicKey() { return keyId; }
 
+    // Runs only on explicit opt-in in the test merchant mode. No order is created.
+    @org.springframework.beans.factory.annotation.Autowired
+    void checkAccess(@Value("${relay.checkout.verify-access:false}") boolean enabled) {
+        if (!enabled) return;
+        try {
+            // Exercise the exact receipt lookup used for recovery, without fetching order history.
+            if (!byReceipt(UUID.randomUUID()).isEmpty())
+                throw new IllegalStateException("Unexpected Razorpay test receipt response. Check merchant settings.");
+        } catch (Unavailable failure) {
+            throw new IllegalStateException("Razorpay test lookup could not be verified. Check the test key pair, Orders access and connectivity.");
+        }
+        org.slf4j.LoggerFactory.getLogger(Razorpay.class).info("Razorpay Test Mode receipt lookup verified. No order created.");
+    }
+
     void verifyCallback(String order,String payment,String signature) {
         verify(secret,(order+"|"+payment).getBytes(UTF_8),signature);
     }

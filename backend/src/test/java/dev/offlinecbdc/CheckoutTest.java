@@ -126,6 +126,28 @@ class CheckoutTest {
         assertThrows(IllegalStateException.class,()->new Razorpay(RestClient.builder(),key,secret,secret));
     }
 
+    @Autowired Razorpay gateway;
+    @Test void accessCheckIsReadOnlyAndOptIn() {
+        gateway.checkAccess(false);
+        provider.expect(request -> {
+            assertEquals(GET,request.getMethod());
+            assertTrue(request.getURI().toString().matches(url+"orders[?]receipt=[a-f0-9-]{36}"));
+        }).andRespond(withSuccess(items(),APPLICATION_JSON));
+        gateway.checkAccess(true);
+    }
+
+    @Test void failedAccessCheckHidesProviderData() {
+        provider.expect(method(GET)).andRespond(withBadRequest().body(secret));
+        var error=assertThrows(IllegalStateException.class,()->gateway.checkAccess(true));
+        assertFalse(error.getMessage().contains(secret));
+        assertNull(error.getCause());
+    }
+
+    @Test void invalidCollectionCannotConfirmAccess() {
+        provider.expect(method(GET)).andRespond(withSuccess("{}",APPLICATION_JSON));
+        assertThrows(IllegalStateException.class,()->gateway.checkAccess(true));
+    }
+
     @Test void loopbackServiceStartsWithTestAccounts() throws Exception {
         String root="http://127.0.0.1:"+port+"/api/";
         try (var client=java.net.http.HttpClient.newHttpClient()) {

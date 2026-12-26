@@ -1,4 +1,5 @@
 # Run after building the backend with Java 21. Never supply secrets as command-line arguments.
+param([switch]$VerifyAccess)
 $ErrorActionPreference = 'Stop'
 $jar = Join-Path $PSScriptRoot '../backend/target/relay-0.1.0-SNAPSHOT.jar'
 if (!(Test-Path -LiteralPath $jar)) { throw 'Build the backend with Maven verify first.' }
@@ -23,7 +24,10 @@ try {
         $env:RAZORPAY_WEBHOOK_SECRET = [guid]::NewGuid().ToString('N')
         Write-Host 'Using a temporary, local webhook secret for this session.'
     }
-    & java.exe -jar $jar
+    if ([string]::IsNullOrWhiteSpace($env:RAZORPAY_KEY_SECRET)) { throw 'Test key secret required.' }
+    $options = @()
+    if ($VerifyAccess) { $options += '--relay.checkout.verify-access=true' }
+    & java.exe -jar $jar @options
     if ($LASTEXITCODE -ne 0) { throw 'The RELAY test service stopped with an error.' }
 } finally {
     Pop-Location

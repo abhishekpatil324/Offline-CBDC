@@ -1,6 +1,10 @@
-param([ValidateSet('start','stop','restart')]$Action = 'start')
+param([ValidateSet('start','stop','restart')]$Action = 'start',[switch]$Checkout)
 $ErrorActionPreference = 'Stop'
 . "$PSScriptRoot/local.ps1"
+if ($Checkout) {
+    $base = (New-Item -ItemType Directory -Path "$base/checkout-postgres" -Force).FullName
+    $localPgPort = 15434
+}
 $data = "$base/data"
 if ($Action -eq 'stop' -or $Action -eq 'restart') {
     pg_ctl -D $data -w stop

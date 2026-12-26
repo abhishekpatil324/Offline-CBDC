@@ -74,6 +74,8 @@ After installing web dependencies as above, run `npm run dashboard` from the roo
 
 ## Razorpay Test Mode
 
+On the prepared Windows workstation use `./scripts/razorpay-test.ps1` in a fresh terminal. It starts a separate local checkout database and dashboard, prompts privately for test keys and verifies read-only Orders access before enabling checkout. Follow the [test procedure](docs/api/checkout.md#start-on-the-prepared-windows-laptop). Keep the Secret out of chat, terminal commands and Git.
+
 Use the [checkout guide](docs/api/checkout.md) to create a merchant test order, pay through the browser or the separate Android checkout app, check the original purchase after an interruption and request a full test refund. On this Windows checkout, with the database running, the Java 21 environment loaded and the backend built, `./scripts/checkout.ps1` starts the API with masked test key prompts. Run the console in a separate terminal. No keys are required for the automated tests.
 
 The two modes have separate users and sessions. RELAY never makes test orders spendable or sends money to a bank. Live mode, payouts and issuer access are disabled. The [desktop](docs/design/test-checkout.png) and [phone-width](docs/design/test-checkout-mobile.png) screenshots show the local Chrome test with fictional data.

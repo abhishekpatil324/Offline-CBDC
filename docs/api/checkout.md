@@ -6,6 +6,23 @@ RELAY can create an INR order for a single Razorpay test merchant and check paym
 
 The screenshot uses a Playwright fixture. [Phone-width view](../design/test-checkout-mobile.png).
 
+## Start on the prepared Windows laptop
+
+Use a fresh PowerShell terminal without database, issuer or provider secrets. Close the previous API and dashboard on ports 8080 and 5174. The helper expects the local Java 21, Maven cache, Node dependencies and PostgreSQL binaries described in the repository setup.
+
+```powershell
+Set-Location C:\Offline-CBDC
+./scripts/razorpay-test.ps1
+```
+
+1. Sign in to the [Razorpay Dashboard](https://dashboard.razorpay.com/) in **Test Mode**. Follow the [test API key instructions](https://razorpay.com/docs/payments/dashboard/account-settings/api-keys/). Reuse an existing test key pair if you have both parts. Do not rotate a shared merchant key just to try this lab.
+2. Enter the test Key ID and Key Secret at the two masked PowerShell prompts. Keep the window private. The launcher supplies these to the backend process. The browser receives the public test Key ID only. No webhook subscription is necessary for a manual status check.
+3. Wait for **Razorpay Test Mode receipt lookup verified** and the API startup message. Verification uses the [orders lookup](https://razorpay.com/docs/api/orders/fetch-all/) with a fresh random receipt and expects an empty collection. No purchase, capture or refund is created by this check. If it fails, check connectivity, test mode and key pairing. A failed verification stops startup.
+4. Open [Operations](http://127.0.0.1:5174/) after successful startup. Confirm **Razorpay Test Mode**, create a disposable local lab account, enter ₹10 and choose **Create test order**. Select **Pay in Test Mode** and use a [provider test instrument](https://razorpay.com/docs/payments/payments/test-card-details/). Refresh the same order until capture is confirmed. Compare it with the test dashboard, then use **Full refund** once and check for a processed refund. A matching test receipt never funds an offline wallet.
+5. Stop with Ctrl+C. The helper stops its own dashboard and checkout database. If the window was forcibly closed, check the process first. Use `./scripts/database.ps1 stop -Checkout` to stop this dedicated cluster if necessary.
+
+The helper uses a separate persistent cluster under ignored `.tools/checkout-postgres` on 127.0.0.1 port 15434. It is intended for one test merchant. Existing accounts and orders in other databases remain separate. Use `-UseBuiltJar` only with a backend already built from this revision or later. The lower-level launcher below supports `-VerifyAccess` for the same read-only check on a custom setup.
+
 ## Run with a test account
 
 1. Complete the [local setup](../../README.md#local-setup) and run Maven verify against a dedicated local PostgreSQL database. Keep the API on 127.0.0.1. Stop any previous simulation API on port 8080 before switching modes.
