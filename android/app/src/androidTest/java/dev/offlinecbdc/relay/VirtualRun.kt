@@ -63,7 +63,8 @@ class VirtualRun:Instrumentation() {
         imageFile.outputStream().use { check(image.compress(Bitmap.CompressFormat.PNG,100,it)) }
         image.recycle()
     }
-    private fun scan(alter:Boolean=false) {
+    private val recipient get()=checkNotNull(args.getString("recipient"))
+    private fun scan(alter:Boolean=false,wrongNumber:Boolean=false) {
         phase="decode"
         val image=checkNotNull(BitmapFactory.decodeFile(imageFile.absolutePath))
         check(image.width==900 && image.height==900)
@@ -74,13 +75,20 @@ class VirtualRun:Instrumentation() {
         val wire=QRCodeReader().decode(bitmap,mapOf(DecodeHintType.PURE_BARCODE to true)).text
         val candidate=if(alter)wire.replace(".15075.",".15076.") else wire
         if(alter)check(wire!=candidate)
-        main { wallet.read(candidate) }
+        main {
+            if(current.mobileAccount && !current.pending) {
+                check(wire.startsWith("R2."))
+                wallet.enterRecipient(if(wrongNumber)"6"+recipient.drop(1) else "+91 "+recipient)
+            }
+            wallet.read(candidate)
+        }
     }
     private fun login() {
         val fresh=current.username.isEmpty()
         val password=checkNotNull(args.getString("password"))
         val mobile=args.getString("mobile")=="true"
-        val identity=if(mobile)(7000000000L+(current.device.mostSignificantBits ushr 1)%3000000000L).toString()
+        val identity=if(mobile && args.getString("step") in setOf("receiver","syncReceiver"))recipient
+            else if(mobile)(7000000000L+(current.device.mostSignificantBits ushr 1)%1000000000L).toString()
             else "avd_"+current.device.toString().replace("-","")
         val expected=if(mobile && fresh) {
             // Use the same API as the website, then end that session before Android signs in.
@@ -135,6 +143,63 @@ class VirtualRun:Instrumentation() {
                     check(current.receiver && current.payment.isEmpty())
                     emit()
                 }
+                "bleShare","bleRead" -> {
+                    check(current.mobileAccount)
+                    val before=current
+                    val signal=java.util.concurrent.CountDownLatch(1)
+                    var delivered=false
+                    var received=""
+                    val link=Nearby(targetContext)
+                    try {
+                        main {
+                            runCatching {
+                                if(args.getString("paired")=="true"){
+                                    val frame=if(step=="bleShare")current.outgoing else null
+                                    val hint=if(current.pending)Frame.replyHint(current.outgoing) else Frame.MOBILE_REQUEST
+                                    link.pairedExchange(link.paired().single(),frame,hint,{signal.countDown()}){
+                                        received=it.orEmpty()
+                                        delivered=true
+                                        signal.countDown()
+                                    }
+                                } else if(step=="bleShare") link.share(current.outgoing,true,{signal.countDown()}) {
+                                    delivered=true
+                                    signal.countDown()
+                                } else link.read(Frame.MOBILE_REQUEST,true,{signal.countDown()}) {
+                                    received=it
+                                    delivered=true
+                                    signal.countDown()
+                                }
+                            }.onFailure { signal.countDown() }
+                        }
+                        signal.await(25,java.util.concurrent.TimeUnit.SECONDS)
+                    } finally { main { link.close() } }
+                    if(delivered && step=="bleRead"){
+                        main {
+                            if(!current.pending)wallet.enterRecipient(recipient)
+                            wallet.read(received)
+                        }
+                        when {
+                            !before.pending -> {
+                                until("Bluetooth review"){wallet.review.isNotEmpty()}
+                                check(wallet.review=="Pay "+recipient+" · "+rupees(15075))
+                            }
+                            before.receiver -> until("Bluetooth payment"){wallet.review.startsWith("Accept from ")}
+                            else -> until("Bluetooth receipt"){current.ack==received}
+                        }
+                        result.putString("received",PeerProof.hash(received))
+                    }
+                    if(step=="bleShare")result.putString("expected",PeerProof.hash(current.outgoing))
+                    if(step=="bleRead" && delivered && before.pending && !before.receiver) {
+                        check(current.copy(version=before.version,ack="")==before)
+                    } else check(current==before)
+                    result.putString("transport",if(delivered)"delivered" else "unavailable")
+                }
+                "wrongNumber" -> {
+                    val before=current
+                    scan(wrongNumber=true)
+                    until("reject wrong recipient"){wallet.notice.startsWith("Recipient does not match")}
+                    check(current==before && wallet.review.isEmpty() && wallet.candidate.isEmpty() && current.grants.size==2)
+                }
                 "altered" -> {
                     val before=current
                     scan(alter=true)
@@ -158,6 +223,7 @@ class VirtualRun:Instrumentation() {
                     scan()
                     until("review"){wallet.review.isNotEmpty()}
                     check(wallet.review.endsWith(rupees(amount)))
+                    if(current.mobileAccount && !current.receiver)check(wallet.review=="Pay "+recipient+" · "+rupees(amount))
                     confirm(wallet.review,wallet::authorize){current.payment.isNotEmpty()}
                     check(current.receiver==(step=="accept" || step=="nextAccept"))
                     check(current.active.paise==amount)

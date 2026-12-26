@@ -230,6 +230,52 @@ class TwoPhoneTest {
         return QRCodeReader().decode(image,mapOf(DecodeHintType.PURE_BARCODE to true)).text
     }
 
+    @Test fun mobileNumberAndCertificateRequiredBeforeApprovalAndAtSigning(){
+        val number="9876543210"
+        val to=phone("m_"+"a".repeat(32),receiver)
+        val proof=issued(Proof.mobileBody(to.cert,number,now))
+        val invoice=reboot(to.copy(mobileProof=proof)).receive(15075,now,signer(receiver))
+        val from=payer.copy(username="m_"+"b".repeat(32))
+        assertThrows(IllegalArgumentException::class.java){to.receive(100,now,signer(receiver))}
+        assertThrows(IllegalArgumentException::class.java){shop.copy(username=to.username,mobileProof=proof).receive(100,now,signer(receiver))}
+        assertThrows(IllegalArgumentException::class.java){
+            to.copy(mobileProof=Proof.sign(Proof.mobileBody(to.cert,number,now),signer(receiver))).receive(100,now,signer(receiver))
+        }
+        val stale=issued(Proof.mobileBody(to.cert,number,now-Proof.DAY+1))
+        val expiring=to.copy(mobileProof=stale).receive(100,now,signer(receiver))
+        assertThrows(IllegalArgumentException::class.java){from.reviewRequest(expiring.request,now+1,number)}
+        val bare=Proof.sign(Proof.requestBody(UUID.fromString(invoice.purchase),15075,now,to.cert),signer(receiver))
+        assertThrows(RecipientMismatch::class.java){from.reviewRequest(bare,now)}
+        assertThrows(RecipientMismatch::class.java){from.reviewRequest(bare,now,number)}
+        assertThrows(IllegalArgumentException::class.java){from.reviewRequest(invoice.request,now)}
+        assertFalse(invoice.request.contains(number))
+        assertTrue(from.reviewRequest(invoice.request,now,number).matchesMobile(number))
+        assertThrows(RecipientMismatch::class.java){from.pay(invoice.request,now,signer(sender),"9876543211")}
+        val review=ReviewState(1,invoice.request,"Pay",50000,from.issuer,number)
+        assertFalse(Approval(review,10).consume(review.copy(recipient="9876543211"),11))
+    }
+
+    @Test fun mobileBluetoothToQrFallbackKeepsOnePurchaseAndOneGrant(){
+        val number="9876543210"
+        val to=phone("m_"+"a".repeat(32),receiver)
+        val from=phone("m_"+"b".repeat(32),sender)
+        val ready=from.withGrants(List(2){issued(Proof.grantBody(UUID.randomUUID(),from.device,25000,now,now+86400))})
+        val invoice=to.copy(mobileProof=issued(Proof.mobileBody(to.cert,number,now))).receive(15075,now,signer(receiver))
+        assertEquals(Frame.MOBILE_REQUEST,Frame.hint(invoice.request,true))
+        val sent=reboot(ready.pay(nearby(invoice.request),now,signer(sender),number))
+        assertEquals(Frame.replyHint(invoice.request),Frame.hint(sent.payment,true))
+        assertEquals(nearby(sent.payment),qr(sent.payment))
+        val accepted=reboot(invoice.accept(qr(sent.payment),now,signer(receiver)))
+        assertEquals(Frame.replyHint(sent.payment),Frame.hint(accepted.ack,true))
+        val parked=reboot(sent.park())
+        assertEquals(1,parked.grants.size)
+        assertThrows(IllegalArgumentException::class.java){parked.pay(qr(invoice.request),now,signer(sender),number)}
+        assertThrows(IllegalArgumentException::class.java){accepted.accept(nearby(sent.payment),now,signer(receiver))}
+        val restored=parked.resume(invoice.purchase).acknowledge(nearby(accepted.ack),now)
+        assertEquals(restored,restored.acknowledge(qr(accepted.ack),now))
+        assertEquals(invoice.purchase,restored.purchase)
+    }
+
     @Test fun qrAndByteStreamSurviveRestartAndLostAcknowledgement(){
         val invoice=reboot(shop.receive(15075,now,signer(receiver)))
         val outgoing=reboot(payer.pay(qr(invoice.outgoing),now+10,signer(sender)))
@@ -265,6 +311,21 @@ class TwoPhoneTest {
         assertThrows(IllegalArgumentException::class.java){ payer.reviewRequest(request.request,now+601) }
         assertThrows(IllegalArgumentException::class.java){ sent.acknowledge(Proof.sign(Proof.receiptBody(sent.payment,now),signer(sender)),now) }
         assertThrows(IllegalArgumentException::class.java){ payer.copy(issuer=Proof.encode(keys().public.encoded)).reviewRequest(request.request,now) }
+    }
+
+    @Test fun pairedSocketWaitsForTheExactTransportEcho(){
+        val wire=shop.receive(12000,now,signer(receiver)).let { payer.pay(it.request,now,signer(sender)).outgoing }
+        val sent=ByteArrayOutputStream()
+        val echo=ByteArrayOutputStream()
+        Frame.write(wire,sent)
+        assertEquals(wire,Frame.readPaired(ByteArrayInputStream(sent.toByteArray()),echo,Frame.hint(wire,true)))
+        Frame.writePaired(wire,ByteArrayInputStream(echo.toByteArray()),ByteArrayOutputStream())
+        assertThrows(EOFException::class.java){
+            Frame.writePaired(wire,ByteArrayInputStream(ByteArray(42)),ByteArrayOutputStream())
+        }
+        assertThrows(IllegalArgumentException::class.java){
+            Frame.writePaired(wire,ByteArrayInputStream(ByteArray(43)),ByteArrayOutputStream())
+        }
     }
 
     @Test fun interruptedOrOversizedFramesAreRejected() {

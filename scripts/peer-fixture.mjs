@@ -1,6 +1,6 @@
 // Synthetic accounts only. Never send test evidence to a non-local destination.
 import assert from 'node:assert/strict'
-import {generateKeyPairSync,createHash,randomUUID,sign} from 'node:crypto'
+import {generateKeyPairSync,createHash,randomUUID,randomInt,sign} from 'node:crypto'
 
 const base='http://127.0.0.1:8080/api/'
 export const hash=text=>createHash('sha256').update(text).digest('base64url')
@@ -14,9 +14,14 @@ async function call(route,token,data,expected=200) {
   return result
 }
 assert.equal((await call('mode')).mode,'SIMULATION')
-export async function enroll(){
-  const username='t_'+randomUUID().replaceAll('-','')
-  const {token}=await call('register',null,{username,password:randomUUID()})
+export async function enroll({mobile=false,fund=0}={}){
+  const number=mobile?String(randomInt(6000000000,10000000000)):null
+  const alias='t_'+randomUUID().replaceAll('-','')
+  const account=mobile
+    ?await call('mobile/register',null,{mobile:number,name:'Lab Member',password:'Lab9'+randomUUID()})
+    :await call('register',null,{username:alias,password:randomUUID()})
+  const {token}=account,username=mobile?account.alias:alias
+  if(fund)await call('mobile/transfers',token,{purchase:randomUUID(),action:'LOAD',source:'AVAILABLE',paise:fund})
   const request=(route,data,expected)=>call('peer/'+route,token,data,expected)
   const {issuer}=await request('issuer')
   const {privateKey,publicKey}=generateKeyPairSync('ec',{namedCurve:'prime256v1'})
@@ -27,5 +32,13 @@ export async function enroll(){
   }
   const proof=signed('E1',device,username,publicKey.export({format:'der',type:'spki'}).toString('base64url'),hash(issuer))
   const {certificate}=await request('devices',{proof})
-  return {issuer,device,signed,certificate,request,logout:()=>call('logout',token,{})}
+  let mobileProof
+  if(mobile){
+    const stamp=await request('devices/'+device+'/checkpoint',{nonce:randomUUID()})
+    mobileProof=stamp.mobileProof
+    const binding=hash(certificate)
+    assert.equal(mobileProof.split('.').slice(0,4).join('.'),
+      ['M1',binding,hash('RELAY.mobile.v1.'+binding+'.'+number),stamp.time].join('.'))
+  }
+  return {issuer,device,signed,certificate,request,mobileProof,logout:()=>call('logout',token,{})}
 }

@@ -7,7 +7,6 @@ import android.bluetooth.le.*
 import android.content.Context
 import android.os.*
 import androidx.annotation.RequiresApi
-import dev.offlinecbdc.protocol.PeerProof
 import java.io.Closeable
 import java.nio.ByteBuffer
 import java.util.concurrent.*
@@ -26,13 +25,13 @@ class Nearby(context:Context):Closeable {
     private val io=Executors.newSingleThreadExecutor()
     @Volatile private var current=0L
     private var server:BluetoothServerSocket?=null
-    private var channel:BluetoothSocket?=null
+    @Volatile private var channel:BluetoothSocket?=null
     private var discovery:ScanCallback?=null
     private var beacon:AdvertiseCallback?=null
     private var onError:(String)->Unit={}
     private val timeout=Runnable { fail(current,"Nearby timed out. The original transfer is saved. Retry or scan the QR.") }
 
-    fun stop() {
+    @Synchronized fun stop() {
         current++
         main.removeCallbacks(timeout)
         runCatching { discovery?.let { adapter?.bluetoothLeScanner?.stopScan(it) } }
@@ -59,13 +58,53 @@ class Nearby(context:Context):Closeable {
             catch(_:Exception) { fail(id,"Bluetooth disconnected. Try again or use the same QR.") }
         }
     }
-    fun share(frame:String,error:(String)->Unit,done:()->Unit) {
+    fun paired():List<BluetoothDevice> = adapter?.bondedDevices.orEmpty()
+        .filter { it.type!=BluetoothDevice.DEVICE_TYPE_LE }.sortedBy { it.address }
+
+    fun label(device:BluetoothDevice):String {
+        val name=device.name.orEmpty().filter { it.isLetterOrDigit() || it in " -_" }.take(32)
+        return name.ifBlank { "Phone" }+" · "+device.address.takeLast(5)
+    }
+
+    // Secure RFCOMM for an explicitly chosen bond. Neither discovery nor a successful
+    // socket connection authorizes a payment. Frame verification is common to all paths.
+    fun pairedExchange(peer:BluetoothDevice,frame:String?,hint:String,error:(String)->Unit,done:(String?)->Unit) {
+        val id=begin(error)
+        require(peer in paired())
+        if(frame!=null) {
+            val listener=adapter.listenUsingRfcommWithServiceRecord("RELAY",service.uuid)
+            server=listener
+            work(id) {
+                listener.accept(60000).use { socket ->
+                    if(id!=current)return@use
+                    require(socket.remoteDevice==peer && peer.bondState==BluetoothDevice.BOND_BONDED)
+                    synchronized(this@Nearby) {
+                        if(id!=current)return@use
+                        channel=socket
+                    }
+                    Frame.writePaired(frame,socket.inputStream,socket.outputStream)
+                    main.post { if(id==current){stop();done(null)} }
+                }
+            }
+        } else {
+            val socket=peer.createRfcommSocketToServiceRecord(service.uuid)
+            channel=socket
+            work(id) {
+                socket.connect()
+                require(peer.bondState==BluetoothDevice.BOND_BONDED)
+                val wire=Frame.readPaired(socket.inputStream,socket.outputStream,hint)
+                main.post { if(id==current){stop();done(wire)} }
+            }
+        }
+    }
+
+    fun share(frame:String,mobile:Boolean,error:(String)->Unit,done:()->Unit) {
         val id=begin(error)
         val advertiser=checkNotNull(adapter.bluetoothLeAdvertiser)
         val listener=adapter.listenUsingL2capChannel()
         server=listener
-        val code=PeerProof.hash(frame).take(5).toByteArray(Charsets.US_ASCII)
-        val info=ByteBuffer.allocate(7).putShort(listener.psm.toShort()).put(code).array()
+        val code=Frame.hint(frame,mobile).toByteArray(Charsets.US_ASCII)
+        val info=ByteBuffer.allocate(2+code.size).putShort(listener.psm.toShort()).put(code).array()
         val callback=object:AdvertiseCallback(){
             override fun onStartFailure(errorCode:Int) { fail(id,"Advertising unavailable. Show the saved QR.") }
         }
@@ -82,8 +121,8 @@ class Nearby(context:Context):Closeable {
         }
     }
 
-    fun read(code:String,error:(String)->Unit,received:(String)->Unit) {
-        require(code.length==5)
+    fun read(code:String,mobile:Boolean,error:(String)->Unit,received:(String)->Unit) {
+        require(code.length==5 || (mobile && code==Frame.MOBILE_REQUEST))
         val id=begin(error)
         val scanner=checkNotNull(adapter.bluetoothLeScanner)
         val callback=object:ScanCallback(){
@@ -91,7 +130,7 @@ class Nearby(context:Context):Closeable {
             override fun onScanResult(type:Int,result:ScanResult) {
                 if(id!=current || discovery!==this) return
                 val bytes=result.scanRecord?.getServiceData(service)?:return
-                if(bytes.size!=7 || String(bytes,2,5,Charsets.US_ASCII)!=code)return
+                if(bytes.size!=2+code.length || String(bytes,2,code.length,Charsets.US_ASCII)!=code)return
                 discovery=null
                 runCatching {
                     scanner.stopScan(this)
@@ -100,7 +139,7 @@ class Nearby(context:Context):Closeable {
                     work(id) {
                         socket.connect()
                         val wire=Frame.read(socket.inputStream)
-                        require(PeerProof.hash(wire).take(5)==code)
+                        require(Frame.hint(wire,mobile)==code)
                         main.post { if (id==current) { stop();received(wire) } }
                     }
                 }.onFailure { fail(id,"Secure Bluetooth unavailable. Use QR.") }

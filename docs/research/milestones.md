@@ -2,6 +2,39 @@
 
 All measurements here use synthetic accounts and loopback services on one Windows workstation. The two Android guests execute the app in Android 12. The Node clients, database fixtures and finite model run separately. Each experiment has a different workload.
 
+## Offline mobile transfers
+
+The [disposable PostgreSQL verification](#reproducing-the-audit) passed 41 backend tests. A new case checks credential issuance to the correct owner, certificate substitution, one settlement, a competing spend and revocation. The [Android build](#security-and-android) passed 22 JVM tests with the local API, assembled both debug APKs and reported zero lint errors and five existing warnings. The tests switch from the Bluetooth byte stream to generated QR, reject an incorrect delivery echo or changed number, check credential expiry and prevent a second payment after restart even with a spare allowance.
+
+Run the following against the signed loopback simulation.
+
+```powershell
+node.exe scripts/check-api.mjs
+$env:RELAY_MOBILE_LAB='false'
+node.exe scripts/exchange-drill.mjs
+$env:RELAY_MOBILE_LAB='true'
+node.exe scripts/exchange-drill.mjs
+./scripts/virtual-phones.ps1
+```
+
+The API check found 30 routes and rejected guest Operations access. Each Node run used 12 workers and 1,000 duplicate submissions against three original settlements. Both recovered three receipts, rejected two competing claims and produced zero duplicate debits. The mobile run funded ₹850 and used signed R2 requests. The legacy run used R1. These are HTTP replay checks on this workstation.
+
+The two Android 12 guests rejected a wrong number and a one-paisa change without a prompt. Canceling approval preserved both allowances. With airplane mode on, Wi-Fi and mobile data off, no default route and no reverse mappings, Bluetooth LE discovery reached the other guest but the secure LE socket failed to deliver. The same purchase remained available by QR. The driver copied the QR PNGs over ADB. The sender’s payment image was byte-identical after a forced process restart. The second receipt was withheld. The receiver reconnected first. Both histories matched on two journals for ₹150.75 and ₹310.25, leaving ₹4,539 and ₹5,461 of simulated funds.
+
+### Paired Bluetooth and QR
+
+```powershell
+$env:RELAY_MOBILE_LAB='true'
+$env:RELAY_PAIR_LAB='true'
+./scripts/virtual-phones.ps1
+```
+
+An initial RFCOMM test connected but failed to deliver the request when the writer closed immediately. The sender now waits for the digest of the frame read by the other socket. This echo carries no payment authority. The paired test requires matching Android pairing codes and a successful transfer of each original frame over the emulated Bluetooth connection. The revised run verified all three hashes for the first purchase, including the signed receipt after a sender restart. The driver also supplied the same evidence by QR in separate wallet processes and checked that rereading the receipt left a single purchase. Approval and acceptance in this test use the QR copies. The second purchase uses QR alone.
+
+After reconnecting, the paired run again returned the same two journals to both accounts and the expected balances of ₹4,539 and ₹5,461. The [read-only ledger audit](#fresh-requests-repeated-requests-and-accounting) across the whole local database checked 1,295 journals and 329 peer transfers. All inconsistency counts were zero.
+
+These runs use emulated Bluetooth Classic and host-copied QR images. Physical pairing, camera recognition, hardware-backed keys and behavior on a compromised phone remain unverified.
+
 ## Mobile accounts
 
 The version 9 migration ran against an empty PostgreSQL cluster during verification and the existing local simulation database at startup. The Maven command in [Reproducing the audit](#reproducing-the-audit) passed 40 tests. The tests include two concurrent attempts to spend ₹4,000 from the same ₹5,000 account, retries with identical or changed data, and rejection of stale sessions. A server integration test funded ₹250, reserved it with a signed lab device request, settled ₹150 and returned ₹100 to the account.

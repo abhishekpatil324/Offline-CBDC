@@ -27,7 +27,14 @@ With Node 24 and npm 11, run `npm ci --ignore-scripts` and `npm run website` at 
 
 Choose **Fund offline wallet**, enter an amount and confirm. The account decreases and the offline wallet increases by exactly that amount. **Balance details → Return to account** moves unreserved funds back. The wallet and existing reserves together can hold up to ₹2,000. The website needs a connection even when paying from the offline balance because it checks the recipient's session.
 
-For a disconnected exchange, use the [signed Android wallet](#signed-two-phone-transfers). Sign in with the same ten digits and password, enroll the phone, then reserve an allowance from the funded offline balance before disconnecting. Each allowance is restricted by the existing risk policy. Reserved money is unavailable for web payments. Settlement returns unused change to the account. The offline exchange uses signed QR or Bluetooth evidence and does not look up a phone number.
+### Pay a nearby mobile number offline
+
+1. On both [Android wallets](#signed-two-phone-transfers), sign in with the registered ten digits and password and enroll. Refresh both while connected. The sender reserves an allowance from their funded offline wallet. Web payments cannot use that reserve.
+2. Pair the two phones in Android Settings for Bluetooth Classic. With internet off, the receiver enters the amount, signs **Receive · Create signed request** and taps **Share via Bluetooth**. The sender enters the receiver’s number and taps **Find via Bluetooth**. Both choose each other’s paired phone or use nearby Bluetooth LE. The sender checks the number and amount and confirms with the device lock.
+3. Share the signed payment back. The receiver accepts it and returns the receipt. If Bluetooth fails at any step, stop Bluetooth and scan the QR already on the other screen. Keep the same purchase.
+4. Reconnect and sync. Settlement credits the receiving account and returns unused change to the sender’s account. Until then the receipt is provisional.
+
+Only nearby wallets can exchange data. The [offline number check](docs/architecture/phone-transfers.md#mobile-number-verification) uses the lab’s last signed registration. It cannot check a live session, SIM ownership or recent revocation. Use fictional data only.
 
 ### Guest demo
 

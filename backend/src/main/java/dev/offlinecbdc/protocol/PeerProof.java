@@ -13,7 +13,13 @@ public final class PeerProof {
     public static final long CAP=50_000, DAY=86400, WINDOW=600;
     public static final String ALGORITHM="SHA256withECDSA";
     public record Device(UUID id,String alias,PublicKey key,long expires) {}
-    public record Request(UUID purchase,Device receiver,long paise,long issued) {}
+    public record Request(UUID purchase,Device receiver,long paise,long issued,String mobileProof) {
+        public boolean matchesMobile(String mobile) {
+            if(mobileProof.isEmpty()) return false;
+            String[] m=fields(mobileProof,"M1",5);
+            return m[2].equals(mobileCommitment(m[1],mobile));
+        }
+    }
     public record Grant(UUID id,UUID device,long limit,long issued,long expires) {}
     public record Payment(Request request,Device sender,Grant grant,long signed) {}
 
@@ -145,17 +151,41 @@ public final class PeerProof {
     public static String requestBody(UUID id,long paise,long time,String certificate) {
         return "R1."+id+"."+paise+"."+time+"."+certificate;
     }
+    // A commitment protects against accidental disclosure only. A phone number is guessable.
+    private static String mobileCommitment(String certificateHash,String mobile) {
+        require(mobile!=null && mobile.matches("[6-9][0-9]{9}"));
+        return hash("RELAY.mobile.v1."+certificateHash+"."+mobile);
+    }
+    public static String mobileBody(String certificate,String mobile,long issued) {
+        String binding=hash(certificate);
+        return "M1."+binding+"."+mobileCommitment(binding,mobile)+"."+issued;
+    }
+    public static void verifyMobile(String proof,String certificate,PublicKey issuer,long at) {
+        String[] f=fields(proof,"M1",5);
+        require(hash(certificate).equals(f[1]) && decode(f[2]).length==32);
+        verify(proof,issuer);
+        long issued=number(f[3]);
+        require(issued<=at+60 && at<issued+DAY);
+    }
+    public static String mobileRequestBody(UUID id,long paise,long time,String certificate,String proof) {
+        return "R2."+id+"."+paise+"."+time+"."+certificate+"."+proof;
+    }
     private static Request parseRequest(String wire,PublicKey issuer,long now) {
-        String[] f=fields(wire,"R1",11);
-        Device receiver=certificate(join(f,4,6),issuer,now);
+        boolean mobile=wire!=null && wire.startsWith("R2.");
+        String[] f=mobile?fields(wire,"R2",16):fields(wire,"R1",11);
+        String cert=join(f,4,6);
+        Device receiver=certificate(cert,issuer,now);
         verify(wire,receiver.key);
-        Request r=new Request(uuid(f[1]),receiver,number(f[2]),number(f[3]));
+        String proof=mobile?join(f,10,5):"";
+        Request r=new Request(uuid(f[1]),receiver,number(f[2]),number(f[3]),proof);
+        if(mobile) verifyMobile(proof,cert,issuer,r.issued);
         require(r.paise<=CAP && r.issued<=now+60);
         return r;
     }
     public static Request request(String wire,PublicKey issuer,long now) {
         Request r=parseRequest(wire,issuer,now);
         require(now<=r.issued+WINDOW);
+        if(!r.mobileProof.isEmpty()) require(now<number(fields(r.mobileProof,"M1",5)[3])+DAY);
         return r;
     }
     public static String paymentBody(String request,long time,String certificate,String grant) {
@@ -203,6 +233,8 @@ public final class PeerProof {
         long time=number(f[2]);
         require(hash(payment).equals(f[1]) && time>=p.signed-60 && time<=now+60 &&
             time>=p.request.issued-60 && time<=p.request.issued+WINDOW && time<p.grant.expires);
+        if(!p.request.mobileProof.isEmpty())
+            require(Math.max(time,p.signed)<number(fields(p.request.mobileProof,"M1",5)[3])+DAY);
         return time;
     }
 

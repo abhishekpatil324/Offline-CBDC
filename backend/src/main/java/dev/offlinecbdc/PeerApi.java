@@ -39,7 +39,7 @@ class PeerApi {
         }
     }
     record Hold(@NotNull UUID id,@NotNull UUID device,@Min(1) @Max(50000) long paise,@NotBlank @Size(max=512) String proof) {}
-    record Bundle(@NotNull UUID purchase,@NotBlank @Size(max=650) String request,
+    record Bundle(@NotNull UUID purchase,@NotBlank @Size(max=800) String request,
                   @NotBlank @Size(max=1400) String payment,@NotBlank @Size(max=200) String receipt) {}
 
     @GetMapping("/issuer") Map<String,String> issuer() { return Map.of("issuer",issuer.encoded()); }

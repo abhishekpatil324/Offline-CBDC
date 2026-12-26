@@ -103,7 +103,7 @@ class PeerActivity:ComponentActivity() {
     }
 
     @RequiresApi(31)
-    private fun nearby(frame:String?,code:String) {
+    private fun nearby(frame:String?,code:String,choose:Boolean=true,peer:android.bluetooth.BluetoothDevice?=null) {
         if(Nearby.permissions.any { checkSelfPermission(it)!=PackageManager.PERMISSION_GRANTED }) {
             retryRadio={nearby(frame,code)}
             permission.launch(Nearby.permissions)
@@ -112,12 +112,34 @@ class PeerActivity:ComponentActivity() {
         try {
             val link=radio?:Nearby(this).also {radio=it}
             val failed:(String)->Unit={radioStatus="";vm.notice=it}
-            if(frame!=null) {
-                radioStatus="Sharing · "+Proof.hash(frame).take(5)
-                link.share(frame,failed) {radioStatus="";vm.notice="Frame sent. Check the other phone for confirmation."}
+            val w=checkNotNull(vm.state)
+            val mobile=if(w.pending) w.request.startsWith("R2.") else w.mobileAccount
+            if(frame!=null)require(w.outgoing==frame)
+            if(mobile && choose) {
+                val devices=link.paired()
+                if(devices.isNotEmpty()){
+                    val options=devices.map { link.label(it) }+"Search nearby with Bluetooth LE"
+                    android.app.AlertDialog.Builder(this).setTitle("Choose the other phone")
+                        .setItems(options.toTypedArray()){ _,i ->
+                            if(vm.state?.version==w.version && !vm.busy && !prompting)
+                                nearby(frame,code,false,devices.getOrNull(i))
+                        }.setNegativeButton("Cancel",null).show()
+                    return
+                }
+            }
+            if(peer!=null) {
+                require(mobile)
+                radioStatus=if(frame==null)"Connecting to paired phone…" else "Waiting for paired phone…"
+                link.pairedExchange(peer,frame,code,failed){ wire ->
+                    radioStatus=""
+                    if(wire==null)vm.notice="Frame sent. Check the other phone for confirmation." else vm.read(wire)
+                }
+            } else if(frame!=null) {
+                radioStatus=if(mobile)"Sharing nearby" else "Sharing · "+Proof.hash(frame).take(5)
+                link.share(frame,mobile,failed) {radioStatus="";vm.notice="Frame sent. Check the other phone for confirmation."}
             }else{
-                radioStatus="Listening for $code"
-                link.read(code,failed){ radioStatus="";vm.read(it) }
+                radioStatus=if(mobile)"Looking for a nearby wallet…" else "Listening for $code"
+                link.read(code,mobile,failed){ radioStatus="";vm.read(it) }
             }
         } catch(_:Exception){ stopRadio();vm.notice="Turn on Bluetooth or use QR on this phone." }
     }
@@ -170,7 +192,7 @@ class PeerActivity:ComponentActivity() {
                     if(w.receiver||w.ack.isEmpty()){
                         QR(w.outgoing)
                         if(Build.VERSION.SDK_INT>=31) OutlinedButton({nearby(w.outgoing,"")},enabled=enabled){
-                            Text("Share nearby · "+Proof.hash(w.outgoing).take(5))
+                            Text(if(w.request.startsWith("R2."))"Share via Bluetooth" else "Share nearby · "+Proof.hash(w.outgoing).take(5))
                         }
                     }
                     if(w.ack.isEmpty()) Input(if(w.receiver)"payment" else "receipt",enabled)
@@ -207,7 +229,12 @@ class PeerActivity:ComponentActivity() {
                             val cap=if(age>=72000)10000L else if(age>=43200)25000L else Proof.CAP
                             Text("Up to "+rupees(minOf(g[3].toLong(),cap))+" · expires "+java.time.Instant.ofEpochSecond(g[5].toLong()))
                         }
-                        Input("request",enabled)
+                        if(w.mobileAccount) {
+                            OutlinedTextField(vm.recipient,vm::enterRecipient,enabled=enabled,singleLine=true,
+                                label={Text("Recipient mobile number")},keyboardOptions=KeyboardOptions(keyboardType=KeyboardType.Phone),
+                                isError=vm.recipient.isNotBlank() && !vm.validMobile)
+                        }
+                        Input("request",enabled && (!w.mobileAccount || vm.validMobile))
                     }
                     if(vm.connected && !w.revoked) {
                         if(w.hold.isNotEmpty()) Button({vm.hold(null)},enabled=enabled){Text("Retry original reservation")}
@@ -242,7 +269,7 @@ class PeerActivity:ComponentActivity() {
             HorizontalDivider()
             if(!vm.connected){
                 Text("Connect by USB for setup or sync. Use a disposable lab account.")
-                val mobileAccount=w.username.matches(Regex("m_[0-9a-f]{32}"))
+                val mobileAccount=w.mobileAccount
                 var name by remember(w.username){mutableStateOf(if(mobileAccount)"" else w.username)}
                 var password by remember {mutableStateOf("")}
                 OutlinedTextField(name,{name=it.take(40)},enabled=w.username.isEmpty()||mobileAccount,
@@ -264,9 +291,15 @@ class PeerActivity:ComponentActivity() {
         }
     }
     @Composable private fun Input(kind:String,enabled:Boolean){
+        val w=checkNotNull(vm.state)
+        val mobile=if(w.pending) w.request.startsWith("R2.") else w.mobileAccount
+        if(Build.VERSION.SDK_INT>=31 && mobile){
+            val hint=if(w.pending)Frame.replyHint(w.outgoing) else Frame.MOBILE_REQUEST
+            Button({nearby(null,hint)},enabled=enabled){Text(if(w.pending)"Read $kind via Bluetooth" else "Find via Bluetooth")}
+        }
         Button({scanner.launch(ScanOptions().setDesiredBarcodeFormats(ScanOptions.QR_CODE).setBeepEnabled(false)
             .setOrientationLocked(false).setPrompt("Scan signed $kind"))},enabled=enabled){Text("Scan $kind QR")}
-        if(Build.VERSION.SDK_INT>=31){
+        if(Build.VERSION.SDK_INT>=31 && !mobile){
             var code by remember(kind){mutableStateOf("")}
             Row(horizontalArrangement=Arrangement.spacedBy(8.dp)){
                 OutlinedTextField(code,{code=it.trim().take(5)},Modifier.weight(1f),singleLine=true,

@@ -110,6 +110,39 @@ class PeerTransfersTest {
         assertEquals(515000,balance(receiver,"AVAILABLE"));
     }
 
+    @Test void onlyOwnedActivePhoneGetsMobileProofAndOnePaymentCanWin() throws Exception {
+        String mobile="9"+ThreadLocalRandom.current().nextInt(100000000,1000000000);
+        var login=mobileWallet.register(new MobileApi.Registration(mobile,"Test Recipient","Lab"+UUID.randomUUID()));
+        String alias=login.get("alias");
+        UUID user=db.queryForObject("select owner from mobile_profiles where mobile=?",UUID.class,mobile);
+        var keys=pair();
+        var id=UUID.randomUUID();
+        var cert=service.enroll(user,signed(keys,enrollment(id,alias,encode(keys.getPublic().getEncoded()),issuer.encoded())))
+            .get("certificate");
+        assertFalse(control.checkpoint(payer.user,id,UUID.randomUUID(),null).containsKey("mobileProof"));
+        assertFalse(control.checkpoint(user,id,UUID.randomUUID(),UUID.randomUUID()).containsKey("mobileProof"));
+        var stamp=control.checkpoint(user,id,UUID.randomUUID(),null);
+        String proof=(String)stamp.get("mobileProof");
+        var purchase=UUID.randomUUID();
+        String r=signed(keys,mobileRequestBody(purchase,15075,time(),cert,proof));
+        assertFalse(r.contains(mobile));
+        assertTrue(request(r,issuer.key(),time()).matchesMobile(mobile));
+        assertFalse(request(r,issuer.key(),time()).matchesMobile("6"+mobile.substring(1)));
+        String swapped=signed(receiver.keys,mobileRequestBody(purchase,15075,time(),receiver.certificate,proof));
+        assertThrows(IllegalArgumentException.class,()->request(swapped,issuer.key(),time()));
+        String p=signed(payer.keys,paymentBody(r,time(),payer.certificate,grant));
+        var bundle=new PeerApi.Bundle(purchase,r,p,signed(keys,receiptBody(p,time())));
+        var posted=service.settle(user,bundle);
+        assertEquals(posted,service.settle(payer.user,bundle));
+        var competing=exchange(receiver,15075);
+        assertThrows(IllegalArgumentException.class,()->service.settle(receiver.user,competing));
+        assertEquals(1,db.queryForObject("select count(*) from peer_postings where grant_id=?",Integer.class,hold.id()));
+        assertEquals(484925,balance(payer,"AVAILABLE"));
+        assertEquals(500000,balance(receiver,"AVAILABLE"));
+        service.revoke(user,id);
+        assertFalse(control.checkpoint(user,id,UUID.randomUUID(),null).containsKey("mobileProof"));
+    }
+
     @Test void receiverFirstRecoversMissingAck() throws Exception {
         var b=exchange(receiver,12345);
         assertEquals(480000,balance(payer,"AVAILABLE"));

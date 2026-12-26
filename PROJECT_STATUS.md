@@ -1,8 +1,14 @@
 # Offline-CBDC progress
 
+## Nearby mobile transfers
+
+Follow the [Android walkthrough](README.md#pay-a-nearby-mobile-number-offline). Register two fictional mobile accounts, fund the sender and refresh both phones online before disconnecting. The receiver signs a request and the sender checks the mobile number locally. Secure Bluetooth and QR carry the same signed evidence. Pending payments become final only on reconciliation. The website is unchanged.
+
+See [mobile verification and recovery](docs/architecture/phone-transfers.md#mobile-number-verification) and the [test record](docs/research/milestones.md#offline-mobile-transfers). Live funds, number ownership, physical radio and camera behavior remain outside the verified scope.
+
 ## Mobile accounts and wallet funding
 
-Start the local simulation API and open the [wallet](http://127.0.0.1:5173/#wallet). Choose **Sign in → Create account** with a fictional name, Indian mobile number and disposable password. See the [two-account walkthrough](README.md#sign-in-and-send-by-mobile-number). A mobile payment requires both users to have valid sessions at posting. Each user sees the same journal ID. Funding transfers value from the account to the offline wallet. Android can turn funded value into a signed allowance while connected.
+Start the local simulation API and open the [wallet](http://127.0.0.1:5173/#wallet). Choose **Sign in → Create account** with a fictional name, Indian mobile number and disposable password. See the [two-account walkthrough](README.md#sign-in-and-send-by-mobile-number). An online mobile payment requires both users to have valid sessions at posting. Each user sees the same journal ID. Funding transfers value from the account to the offline wallet. Android can turn funded value into a signed allowance while connected.
 
 The web, API and Android checks are recorded in the [experiment log](docs/research/milestones.md#mobile-accounts). These features are local simulations. Number ownership, real bank funding and physical phone behavior remain unverified.
 

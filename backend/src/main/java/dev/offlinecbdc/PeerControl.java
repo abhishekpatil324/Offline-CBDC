@@ -152,8 +152,19 @@ class PeerControl {
             else checkTrust(device);
         }
         long t=now();
-        return Map.of("time",t,"status",state,"proof",issuer.sign(
-            dev.offlinecbdc.protocol.PeerProof.checkpoint(device,nonce,t,grant,state)));
+        var reply=new HashMap<String,Object>();
+        reply.put("time",t);
+        reply.put("status",state);
+        reply.put("proof",issuer.sign(dev.offlinecbdc.protocol.PeerProof.checkpoint(device,nonce,t,grant,state)));
+        if("CLOCK".equals(state)) {
+            // Only issue for this authenticated owner's active device, never a caller-supplied number.
+            db.queryForList("""
+                select d.certificate,m.mobile from peer_devices d join mobile_profiles m on m.owner=d.owner
+                where d.id=? and d.owner=?
+                """,device,owner).forEach(row -> reply.put("mobileProof",issuer.sign(
+                    mobileBody((String)row.get("certificate"),(String)row.get("mobile"),t))));
+        }
+        return reply;
     }
 
     // Explicit decision after the server has permanently stopped accepting this grant.

@@ -28,6 +28,16 @@ class PeerModel(app:Application):AndroidViewModel(app) {
         private set
     var review by mutableStateOf("")
         private set
+    var recipient by mutableStateOf("")
+        private set
+    fun enterRecipient(value:String) {
+        if(busy || value.length>18) return
+        dismissReview()
+        notice=""
+        recipient=value
+    }
+    val mobile get()=recipient.trim().replace(" ","").replace("-","").removePrefix("+91")
+    val validMobile get()=mobile.matches(Regex("[6-9][0-9]{9}"))
     private val client=PeerClient()
     var limit by mutableLongStateOf(0L)
         private set
@@ -50,7 +60,7 @@ class PeerModel(app:Application):AndroidViewModel(app) {
     init { run { state=withContext(Dispatchers.IO){vault.load()} } }
     override fun onCleared() { session=""; vault.close() }
 
-    internal fun reviewState()=ReviewState(state!!.version,candidate,review,limit,publicRoot)
+    internal fun reviewState()=ReviewState(state!!.version,candidate,review,limit,publicRoot,recipient)
     fun prepareSignature():Signature=vault.signingOperation(state!!.keyName)
 
     // A short, best-effort drain of existing signatures. No persistent bearer or signing in background.
@@ -91,6 +101,7 @@ class PeerModel(app:Application):AndroidViewModel(app) {
             catch(_:ClockRejected) { notice="Clock check required. Set automatic time and refresh over USB before signing." }
             catch(_:javax.net.ssl.SSLException){ notice="Could not verify the lab connection. Check the wallet build and computer certificate." }
             catch(_:java.io.IOException){ if(!quiet)notice="Connection unavailable. Keep this transfer and check the USB link." }
+            catch(_:RecipientMismatch){ notice="Recipient does not match. Check the mobile number and scan their QR." }
             catch(_:IllegalArgumentException){ notice="Invalid, expired or mismatched evidence. No new payment confirmed." }
             catch(_:Exception){ notice="Could not confirm this action. Unlock your phone and reopen the lab. Keep app data." }
             finally { busy=false }
@@ -180,7 +191,8 @@ class PeerModel(app:Application):AndroidViewModel(app) {
                 else -> throw IllegalArgumentException()
             }
         }
-        save(w.withGrants(valid).copy(clock=anchor))
+        if(w.mobileAccount && !w.revoked) Proof.verifyMobile(stamp.mobileProof,w.cert,w.root,stamp.time)
+        save(w.withGrants(valid).copy(clock=anchor,mobileProof=if(w.revoked) "" else stamp.mobileProof))
     }
     fun refresh()=run { refreshTrust() }
     fun park()=run { save(state!!.park()) }
@@ -203,7 +215,7 @@ class PeerModel(app:Application):AndroidViewModel(app) {
         val renewed=reply.getString("certificate")
         val d=Proof.certificate(renewed,w.root,now())
         require(d.id()==w.device && d.alias()==w.username && Proof.encode(d.key().encoded)==vault.publicKey(w.keyName))
-        save(w.copy(cert=renewed))
+        save(w.copy(cert=renewed,mobileProof="",clock=ClockAnchor()))
         refreshTrust()
     }
     fun logout()=run {
@@ -277,8 +289,9 @@ class PeerModel(app:Application):AndroidViewModel(app) {
             wire==w.request&&w.payment.isNotEmpty() || wire==w.payment&&w.ack.isNotEmpty() ->
                 notice="Already recorded. Use the original response below."
             !w.pending -> {
-                val invoice=w.reviewRequest(wire,trusted())
-                review="Pay "+invoice.receiver().alias()+" · "+rupees(invoice.paise())
+                val invoice=w.reviewRequest(wire,trusted(),mobile)
+                val destination=if(invoice.mobileProof().isEmpty()) invoice.receiver().alias() else mobile
+                review="Pay "+destination+" · "+rupees(invoice.paise())
                 candidate=wire
             }
             w.receiver -> {
@@ -291,8 +304,9 @@ class PeerModel(app:Application):AndroidViewModel(app) {
     }
     fun authorize(signer:Signature)=run {
         val w=state!!
-        val signed=if(w.receiver) w.accept(candidate,trusted(),signer) else w.pay(candidate,trusted(),signer)
+        val signed=if(w.receiver) w.accept(candidate,trusted(),signer) else w.pay(candidate,trusted(),signer,mobile)
         save(signed)
+        recipient=""
         dismissReview()
     }
     fun sync()=reconcile(false,state!!.active)

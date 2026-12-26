@@ -15,8 +15,9 @@ data class PhoneState(
     val last:String="", val queued:List<Exchange> = emptyList(), val extra:List<String> = emptyList(),
     val history:List<String> = emptyList(), val clock:ClockAnchor=ClockAnchor(), val revoked:Boolean=false,
     val keyName:String="relay.peer.signing.v1", val archived:List<String> = emptyList(),
-    val acceptedGrants:Map<String,Long> = emptyMap()
+    val acceptedGrants:Map<String,Long> = emptyMap(), val mobileProof:String=""
 ) {
+    val mobileAccount get()=username.matches(Regex("m_[0-9a-f]{32}"))
     val root get()=Proof.key(issuer)
     val purchase get()=request.split('.')[1]
     val outgoing get()=if (receiver) ack.ifEmpty { request } else payment
@@ -31,7 +32,7 @@ data class PhoneState(
     fun beginRefresh(stamp:Checkpoint):PhoneState {
         if(!revoked && stamp.status!="REVOKED") return copy(clock=ClockAnchor())
         val retained=if(hold.isEmpty()) archived else (listOf(hold)+archived).take(50)
-        return withGrants(emptyList()).copy(clock=ClockAnchor(),revoked=true,hold="",archived=retained)
+        return withGrants(emptyList()).copy(clock=ClockAnchor(),revoked=true,hold="",archived=retained,mobileProof="")
     }
     fun withGrants(values:List<String>):PhoneState {
         require(values.size<=PeerLimits.MAX_OPEN && values.distinctBy {it.split('.')[1]}.size==values.size)
@@ -61,6 +62,7 @@ data class PhoneState(
     }
 
     fun serialize():String=JSONObject().apply {
+        put("mobileProof",mobileProof)
         put("acceptedGrants",JSONObject(acceptedGrants))
         put("queue",JSONArray().apply{queued.forEach{put(it.json())}})
         put("extra",JSONArray(extra));put("history",JSONArray(history));put("archived",JSONArray(archived))
@@ -84,20 +86,28 @@ data class PhoneState(
                 optJSONArray("queue")?.let { a->List(a.length()){Exchange.parse(a.getJSONObject(it))} }.orEmpty(),
                 strings("extra"),strings("history"),ClockAnchor(optLong("epoch"),optLong("elapsed"),optInt("boot",-1)),
                 optBoolean("revoked"),optString("keyName","relay.peer.signing.v1"),strings("archived"),
-                optJSONObject("acceptedGrants")?.let { obj->obj.keys().asSequence().associateWith { obj.getLong(it) } }.orEmpty())
+                optJSONObject("acceptedGrants")?.let { obj->obj.keys().asSequence().associateWith { obj.getLong(it) } }.orEmpty(),
+                optString("mobileProof",""))
         }
     }
 
     fun receive(amount:Long,now:Long,signer:Signature):PhoneState {
         require(availableSlot && amount in 1..Proof.CAP)
         require(queued.filter{it.receiver}.sumOf{it.paise}+amount<=100000L)
-        val frame=Proof.sign(Proof.requestBody(UUID.randomUUID(),amount,now,cert),signer)
+        val body=if(mobileAccount) {
+            Proof.verifyMobile(mobileProof,cert,root,now)
+            Proof.mobileRequestBody(UUID.randomUUID(),amount,now,cert,mobileProof)
+        } else Proof.requestBody(UUID.randomUUID(),amount,now,cert)
+        val frame=Proof.sign(body,signer)
         require(Proof.request(frame,root,now).receiver().id()==device)
         return copy(receiver=true,request=frame)
     }
-    fun reviewRequest(frame:String,now:Long):Proof.Request {
+    fun reviewRequest(frame:String,now:Long,mobile:String=""):Proof.Request {
         require(availableSlot && grant.isNotEmpty())
         val invoice=Proof.request(frame,root,now)
+        if(mobileAccount || mobile.isNotEmpty() || invoice.mobileProof().isNotEmpty()) {
+            if(!invoice.matchesMobile(mobile)) throw RecipientMismatch()
+        }
         val authorization=Proof.grant(selectGrant(invoice,now),root,now)
         require(invoice.purchase().toString() !in spent && queued.none { it.id==invoice.purchase().toString() } && invoice.receiver().id()!=device &&
             invoice.receiver().alias()!=username && authorization.device()==device && invoice.paise()<=authorization.limit())
@@ -111,8 +121,8 @@ data class PhoneState(
             if(limit>=invoice.paise() && g.device()==device) raw to limit else null
         }.minByOrNull{it.second}?.first)
     }
-    fun pay(frame:String,now:Long,signer:Signature):PhoneState {
-        val invoice=reviewRequest(frame,now)
+    fun pay(frame:String,now:Long,signer:Signature,mobile:String=""):PhoneState {
+        val invoice=reviewRequest(frame,now,mobile)
         val selected=selectGrant(invoice,now)
         val signed=Proof.sign(Proof.paymentBody(frame,now,cert,selected),signer)
         require(Proof.payment(frame,signed,root,now).sender().id()==device)

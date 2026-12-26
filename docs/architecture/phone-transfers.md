@@ -59,6 +59,21 @@ The test runs the wallet activity, state machine, Android system credential prom
 
 The [current acceptance run](../research/milestones.md) queues two purchases. It delays the first receipt, loses the second one, then verifies both journals and balances after reconnecting. The manual one-transfer procedure below is still useful for a first physical-device check.
 
+For mobile accounts, set `$env:RELAY_MOBILE_LAB='true'` before running the script. The driver checks a wrong recipient before it attempts a secure BLE handoff of the request on guests reporting BLE support. The log distinguishes actual emulator delivery from unavailable Bluetooth. The driver then uses the original QR to exercise recovery. If several wallets are advertising, the first nearby request may belong to someone else. A failed number match cannot open the approval prompt. Scan the intended wallet’s QR instead.
+
+For a separate paired Bluetooth Classic test, also set `$env:RELAY_PAIR_LAB='true'`. This mode targets the two disposable English AOSP 31 guests. Android Settings must show the same numeric code on both. The driver confirms the pair and checks that both guests saved the bond. Each phone selects the other bond. The test compares the hashes of the original request, payment and receipt against what actually crossed the socket. It reuses the same frames for QR checks and fails the paired run if any Bluetooth delivery is missing. Clear the flag to return to the LE probe.
+
+## Mobile number verification
+
+Start with the [mobile account walkthrough](../../README.md#pay-a-nearby-mobile-number-offline). Existing mobile installations should refresh once while connected. Use the same local issuer on both phones. The receiver creates the invoice and the sender checks the requested amount before signing.
+
+- On refresh, a successful clock checkpoint for an active enrolled device also returns M1. The simulation issuer signs the current certificate digest, a commitment to the registered number scoped to that certificate, and the issuance time. The server reads the number from its own profile table. The credential expires after 24 hours or sooner if the certificate expires. The wallet saves it inside the encrypted snapshot.
+- The receiving device signs R2 over that proof, its certificate, the purchase ID, amount and time. The payer checks the issuer, certificate, device signature, expiry and typed number at review and again before signing. An approval is tied to the exact review, input and wallet revision. A mobile payer declines a plain R1. Legacy accounts and recovery of already signed evidence retain R1 support.
+- For Bluetooth Classic, pair both phones in Settings. Compare the system pairing codes. In the wallet, choose the other phone on each side. The [secure RFCOMM socket](https://developer.android.com/reference/android/bluetooth/BluetoothDevice#createRfcommSocketToServiceRecord(java.util.UUID)) only sends to the selected bonded device. If using Bluetooth LE, select the nearby search on both. LE advertises a socket address with a generic request marker or a short reference to the preceding signed frame. The reference only selects a candidate.
+- All transports use the same signed bytes. The original payment and grant consumption are saved together before sharing. A timeout leaves the saved frame available for QR or retry.
+- The QR excludes plaintext phone numbers and names. A captured number commitment is susceptible to guessing. Use only disposable profiles. A match identifies the registered lab device at issuance. Offline wallets cannot establish current ownership, live sign-in or immediate revocation. A mismatch or timeout tells you nothing about whether the number is registered.
+- The receiver records an accepted grant locally. Two isolated receivers cannot consult each other about a restored or compromised wallet. Reconciliation serializes competing claims for one allowance and quarantines the signing key on verified conflicts. Keep receipts until the issuer confirms the journal.
+
 ## Prepare two phones
 
 Use two trusted USB test phones with screen locks, Android 11 or later and disposable accounts. BLE sharing requires Android 12+, compatible hardware, Bluetooth enabled, Nearby Devices permission and support for secure LE L2CAP sockets and advertising. QR works independently of Bluetooth.
@@ -128,7 +143,8 @@ During strict enrollment Android requests a certificate chain for the server's f
 |---|---|---|
 |Enroll|C1 certificate signed by the pinned lab issuer|Account, device ID, public key, expiry|
 |Reserve|L1 device proof, G1 issuer grant and immutable hold journal|One device, one bounded purchase|
-|Request|R1 signed invoice|Receiver, amount, purchase UUID, issue time|
+|Mobile credential|M1 signed by the issuer|Certificate digest, number commitment, issue time|
+|Request|R1 signed invoice or R2 with M1|Receiver, amount, purchase UUID, issue time|
 |Pay|P1 signed payment|Original request digest, payer certificate and grant|
 |Accept|A1 receipt|Receiver signature over payment digest and time|
 |Settle|S1 confirmation and immutable posting|Issuer signature over both proof references and the journal|

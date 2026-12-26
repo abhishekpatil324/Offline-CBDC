@@ -15,6 +15,7 @@ data class Exchange(val request:String,val payment:String,val ack:String,val rec
     }
 }
 
+class RecipientMismatch:IllegalArgumentException()
 class ClockRejected:IllegalStateException()
 data class ClockAnchor(val epoch:Long=0,val elapsed:Long=0,val boot:Int=-1) {
     fun checked(wall:Long,ticks:Long,currentBoot:Int):Long {
@@ -37,7 +38,7 @@ object SnapshotGuard {
 }
 
 /** The Android credential result is valid for exactly one unchanged review. */
-internal data class ReviewState(val revision:Long,val wire:String,val review:String,val limit:Long,val issuer:String)
+internal data class ReviewState(val revision:Long,val wire:String,val review:String,val limit:Long,val issuer:String,val recipient:String="")
 internal class Approval(private val original:ReviewState,private val started:Long) {
     private var active=true
     fun consume(current:ReviewState,now:Long):Boolean {
@@ -47,13 +48,13 @@ internal class Approval(private val original:ReviewState,private val started:Lon
     }
 }
 
-data class Checkpoint(val time:Long,val status:String) {
+data class Checkpoint(val time:Long,val status:String,val mobileProof:String="") {
     companion object {
         fun parse(reply:JSONObject,device:UUID,nonce:UUID,grant:UUID?,root:java.security.PublicKey):Checkpoint {
             val t=reply.getLong("time")
             val state=reply.getString("status")
             Proof.verifyCheckpoint(reply.getString("proof"),Proof.checkpoint(device,nonce,t,grant,state),root)
-            return Checkpoint(t,state)
+            return Checkpoint(t,state,reply.optString("mobileProof",""))
         }
     }
 }

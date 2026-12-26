@@ -2,7 +2,9 @@
 import assert from 'node:assert/strict'
 import {randomUUID,verify,createPublicKey} from 'node:crypto'
 import {enroll,hash,epoch} from './peer-fixture.mjs'
-const sender=await enroll(), receiver=await enroll(), alternate=await enroll()
+const mobile=process.env.RELAY_MOBILE_LAB==='true'
+const sender=await enroll({mobile,fund:mobile?85000:0}), receiver=await enroll({mobile}), alternate=await enroll({mobile})
+if(mobile)console.log('Using signed mobile requests and a funded offline wallet.')
 assert.equal(sender.issuer,receiver.issuer)
 const root=createPublicKey({key:Buffer.from(sender.issuer,'base64url'),type:'spki',format:'der'})
 const check=(reply,packet)=>{
@@ -28,7 +30,8 @@ assert.equal((await sender.request('state')).policy.limit,0)
 // No HTTP between the first invoice and the last receipt. Copy state at each handoff.
 const restart=value=>JSON.parse(JSON.stringify(value))
 function exchange(to,grant,paise,purchase=randomUUID()){
-  const request=restart(to.signed('R1',purchase,paise,epoch(),to.certificate))
+  const request=restart(mobile?to.signed('R2',purchase,paise,epoch(),to.certificate,to.mobileProof)
+    :to.signed('R1',purchase,paise,epoch(),to.certificate))
   const payment=restart(sender.signed('P1',hash(request),epoch(),sender.certificate,grant))
   const receipt=restart(to.signed('A1',hash(payment),epoch()))
   return restart({purchase,request,payment,receipt})
@@ -55,10 +58,12 @@ for(const p of [...queue].reverse()){
 }
 assert.equal(journal.size,3)
 assert.equal((await sender.request('sync',resigned,409)).error,'CONFLICTING_EVIDENCE')
-assert.ok((await sender.request('state')).policy.limit>0)
+const policy=(await sender.request('state')).policy
+if(mobile)assert.equal(policy.reason,'OFFLINE_WALLET')
+else assert.ok(policy.limit>0)
 assert.equal((await sender.request('sync',reusedId,409)).error,'GRANT_ALREADY_SPENT')
 assert.equal((await alternate.request('sync',disputed,409)).error,'GRANT_ALREADY_SPENT')
-assert.equal((await alternate.request('state')).policy.reason,'STANDARD')
+assert.equal((await alternate.request('state')).policy.reason,mobile?'OFFLINE_WALLET':'STANDARD')
 assert.equal((await alternate.request('purchases/'+reusedId.purchase,undefined,409)).error,'NOT_SETTLED')
 assert.equal((await sender.request('state')).policy.reason,'RISK_HOLD')
 assert.equal((await alternate.request('state')).available,500000)
