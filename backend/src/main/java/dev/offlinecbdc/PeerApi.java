@@ -18,7 +18,8 @@ class PeerApi {
     PeerApi(PeerTransfers transfers,LabIssuer issuer,PeerControl control,PeerWatch watch) {
         this.control=control; this.watch=watch; this.transfers=transfers; this.issuer=issuer; }
 
-    record Proof(@NotBlank @Size(max=512) String proof, UUID nonce, @Size(max=8) List<@NotBlank @Size(max=8192) String> chain) {}
+    record Proof(@NotBlank @Size(max=512) String proof, UUID nonce,
+        @Size(max=8) List<@NotBlank @Size(max=8192) String> chain,@Pattern(regexp="[0-9]{6}") String code) {}
     record Renew(@NotNull UUID nonce,@NotBlank @Size(max=512) String proof) {}
     record Check(@NotNull UUID nonce, UUID grant) {}
     record Rotation(@NotNull UUID successor,@NotNull UUID nonce,
@@ -44,7 +45,7 @@ class PeerApi {
 
     @GetMapping("/issuer") Map<String,String> issuer() { return Map.of("issuer",issuer.encoded()); }
     @PostMapping("/devices") Map<String,String> enroll(@AuthenticationPrincipal UUID owner,@Valid @RequestBody Proof input) {
-        return observe(owner,null,()->transfers.enroll(owner,input.proof(),input.nonce(),input.chain()));
+        return observe(owner,null,()->transfers.enroll(owner,input.proof(),input.nonce(),input.chain(),input.code()));
     }
     @PostMapping("/holds") Map<String,String> hold(@AuthenticationPrincipal UUID owner,@Valid @RequestBody Hold input) {
         return observe(owner,input.id(),()->transfers.hold(owner,input));

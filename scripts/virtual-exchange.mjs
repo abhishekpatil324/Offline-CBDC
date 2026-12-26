@@ -1,7 +1,7 @@
 // Companion to virtual-phones.ps1. Never address a physical device or accept a caller-supplied serial.
 import {spawn,spawnSync} from 'node:child_process'
 import {randomUUID,randomInt,createHash} from 'node:crypto'
-import {writeFileSync,rmSync,mkdtempSync} from 'node:fs'
+import {writeFileSync,rmSync,mkdtempSync,readFileSync} from 'node:fs'
 import {join,resolve} from 'node:path'
 import {setTimeout as delay} from 'node:timers/promises'
 import assert from 'node:assert/strict'
@@ -124,7 +124,7 @@ function transfer(from,to,temp){
   return createHash('sha256').update(data).digest('hex')
 }
 
-export async function step(id,name,pin,password,issuer){
+export async function step(id,name,pin,password,issuer,gatt=false){
   validate(id)
   // Force a new wallet process for every stage. No clearing of data or regeneration of a purchase.
   invoke(id,'shell','am','force-stop',app)
@@ -132,6 +132,10 @@ export async function step(id,name,pin,password,issuer){
   if(['sender','receiver','syncSender','syncReceiver'].includes(name))args.push('-e','password',password,'-e','issuer',issuer)
   if(process.env.RELAY_MOBILE_LAB==='true')args.push('-e','mobile','true','-e','recipient',recipient)
   if(paired)args.push('-e','paired','true')
+  if(gatt)args.push('-e','gatt','true')
+  const inbox=process.env.RELAY_ENROLLMENT_OTP_DIR
+  let waiting=!!inbox && process.env.RELAY_MOBILE_LAB==='true' && ['sender','receiver'].includes(name)
+  if(waiting)args.push('-e','otp','true')
   const job=spawn(adb,[...args,runner],{windowsHide:true,stdio:['ignore','pipe','pipe']})
   let output='',done=false
   job.stdout.on('data',chunk=>output+=chunk)
@@ -141,6 +145,18 @@ export async function step(id,name,pin,password,issuer){
   while(!done && Date.now()-started<100000){
     await delay(450)
     if(done)break
+    if(waiting){
+      const nonce=invoke(id,'shell','run-as '+app+" sh -c 'if test -f files/challenge.txt; then cat files/challenge.txt; fi'")
+      if(!nonce)continue
+      assert.match(nonce,/^[a-f0-9-]{36}$/)
+      const answer=readFileSync(join(inbox,nonce+'.relay-otp'),'utf8').split(' ')[1]
+      if(!/^\d{6}$/.test(answer))throw Error('Invalid test inbox')
+      const result=spawnSync(adb,['-s',id,'shell','-T','run-as',app,'sh','-c',"'cat > files/answer.txt'"],
+        {input:answer,windowsHide:true,timeout:5000})
+      if(result.status!==0)throw Error('Test inbox unavailable')
+      waiting=false
+      console.log('Delivered a local enrollment code to the test APK.')
+    }
     const windows=invoke(id,'shell','dumpsys','window')
     const focus=windows.match(/mCurrentFocus=Window\{(\w+) u0 BiometricPrompt\}/)?.[1]
     if(focus && !confirmed.has(focus) && /mFocusedApp=.*dev\.offlinecbdc\.relay\/.PeerActivity/.test(windows)){
@@ -167,20 +183,21 @@ export async function step(id,name,pin,password,issuer){
 async function exchange(pin,password,issuer){
   assert.match(issuer,/^[a-zA-Z0-9_-]{43}$/)
   const temp=mkdtempSync(resolve('.tools/virtual-qr-'))
-  const stage=(id,name)=>step(id,name,pin,password,issuer)
-  const radio=async(from,to,kind)=>{
-    const sending=stage(from,'bleShare')
+  const stage=(id,name,gatt=false)=>step(id,name,pin,password,issuer,gatt)
+  const radio=async(from,to,kind,gatt=false)=>{
+    const sending=stage(from,'bleShare',gatt)
     // Let the paired phone publish the service before initiating its secure socket.
     if(paired)await delay(2300)
-    const [sent,read]=await Promise.all([sending,stage(to,'bleRead')])
+    const [sent,read]=await Promise.all([sending,stage(to,'bleRead',gatt)])
     if(read.transport!=='delivered'){
       console.log('No secure emulator Bluetooth delivery. Using the saved QR.')
       return false
     }
     assert.ok(sent.expected)
     assert.equal(read.received,sent.expected)
-    console.log('Verified',kind,'over',paired?'paired RFCOMM':'BLE')
-    return true
+    assert.equal(read.purchase,sent.purchase,'Bluetooth purchase mismatch')
+    console.log('Verified',kind,'over',gatt?'paired GATT':paired?'paired RFCOMM':'BLE')
+    return read
   }
   let delivered=false
   try{
@@ -192,8 +209,10 @@ async function exchange(pin,password,issuer){
     const invoice=await stage(B,'request')
     assert.ok(invoice.purchase)
     transfer(B,A,temp)
+    if(process.env.RELAY_MOBILE_LAB==='true')await stage(A,'wrongNumber')
+    await stage(A,'altered')
+    await stage(A,'cancel')
     if(process.env.RELAY_MOBILE_LAB==='true'){
-      await stage(A,'wrongNumber')
       const supportsBle=id=>invoke(id,'shell','pm','list','features').includes('feature:android.hardware.bluetooth_le')
       if([A,B].every(supportsBle)){
         for(const id of [A,B]){
@@ -212,29 +231,30 @@ async function exchange(pin,password,issuer){
         delivered=await radio(B,A,'request')
       } else console.log('Guest BLE unsupported. Using the saved QR.')
     }
-    await stage(A,'altered')
-    await stage(A,'cancel')
-    const paid=await stage(A,'pay')
+    const paid=delivered || await stage(A,'pay')
     assert.equal(paid.purchase,invoice.purchase)
     const original=transfer(A,B,temp)
-    if(paired && delivered)delivered=await radio(A,B,'payment')
-    const accepted=await stage(B,'accept')
+    if(delivered)delivered=await radio(A,B,'payment')
+    const accepted=delivered || await stage(B,'accept')
     assert.equal(accepted.purchase,invoice.purchase)
     // Withhold the receipt, kill the sender process and compare its regenerated payment image.
     const resumed=await stage(A,'resume')
     assert.equal(resumed.purchase,invoice.purchase)
     assert.equal(createHash('sha256').update(readImage(A)).digest('hex'),original)
     transfer(B,A,temp)
-    if(paired && delivered)delivered=await radio(B,A,'receipt')
+    if(delivered)delivered=await radio(B,A,'receipt')
     assert.equal((await stage(A,'receipt')).purchase,invoice.purchase)
     await stage(A,'park')
     await stage(B,'park')
     const next=await stage(B,'nextRequest')
     assert.ok(next.purchase && next.purchase!==invoice.purchase)
     transfer(B,A,temp)
-    assert.equal((await stage(A,'nextPay')).purchase,next.purchase)
+    const testGatt=paired && process.env.RELAY_GATT_LAB==='true'
+    const nextPaid=testGatt && await radio(B,A,'next request',true)
+    assert.equal((nextPaid || await stage(A,'nextPay')).purchase,next.purchase)
     transfer(A,B,temp)
-    assert.equal((await stage(B,'nextAccept')).purchase,next.purchase)
+    const nextAccepted=nextPaid && await radio(A,B,'next payment',true)
+    assert.equal((nextAccepted || await stage(B,'nextAccept')).purchase,next.purchase)
     // Drop the second receipt completely. Only an authenticated server lookup may recover it.
     for(const id of [A,B])network(id,false)
     network(B,true)
@@ -244,7 +264,8 @@ async function exchange(pin,password,issuer){
     assert.ok(receiver.journal)
     assert.equal(sender.journal,receiver.journal)
     console.log('Two purchases and matching journals. Sender 4539.00, receiver 5461.00 simulated INR.')
-    if(paired)assert.ok(delivered,'Paired Bluetooth incomplete. Only QR recovery passed.')
+    if(paired)assert.ok(delivered,'Incomplete Bluetooth Classic delivery. Check QR fallback.')
+    if(testGatt)assert.ok(nextAccepted,'Incomplete paired BLE delivery. Check QR fallback.')
   }finally{
     rmSync(temp,{recursive:true,force:true})
   }

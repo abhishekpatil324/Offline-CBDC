@@ -63,6 +63,14 @@ For mobile accounts, set `$env:RELAY_MOBILE_LAB='true'` before running the scrip
 
 For a separate paired Bluetooth Classic test, also set `$env:RELAY_PAIR_LAB='true'`. This mode targets the two disposable English AOSP 31 guests. Android Settings must show the same numeric code on both. The driver confirms the pair and checks that both guests saved the bond. Each phone selects the other bond. The test compares the hashes of the original request, payment and receipt against what actually crossed the socket. It reuses the same frames for QR checks and fails the paired run if any Bluetooth delivery is missing. Clear the flag to return to the LE probe.
 
+## Enrollment in the demonstration
+
+The [demo launcher](../submission/README.md#run-the-demonstration) sets `RELAY_ENROLLMENT_OTP_DIR` for a single local simulation process. Standard startup leaves this optional check off. Use a private, dedicated directory. On startup and during cleanup the service removes stale challenge files in that directory.
+
+For manual enrollment of a new mobile device, compare the issuer fingerprint and check the matching file in `.tools/enrollment-inbox` privately. Each challenge file contains the last four mobile digits and the six-digit code. The emulator runner handles this automatically for disposable accounts. Do not record the screen, share the file or reuse real phone data. The code checks access to a lab inbox only.
+
+A code applies to one owner, device and challenge. It expires after five minutes or five failed verification attempts. Issuance is limited to once per owner every 30 seconds. Success, replacement and service restart invalidate the previous code. After an interruption, recover a valid certificate with the same key or obtain a fresh enrollment challenge.
+
 ## Mobile number verification
 
 Start with the [mobile account walkthrough](../../README.md#pay-a-nearby-mobile-number-offline). Existing mobile installations should refresh once while connected. Use the same local issuer on both phones. The receiver creates the invoice and the sender checks the requested amount before signing.
@@ -74,7 +82,15 @@ Start with the [mobile account walkthrough](../../README.md#pay-a-nearby-mobile-
 - The QR excludes plaintext phone numbers and names. A captured number commitment is susceptible to guessing. Use only disposable profiles. A match identifies the registered lab device at issuance. Offline wallets cannot establish current ownership, live sign-in or immediate revocation. A mismatch or timeout tells you nothing about whether the number is registered.
 - The receiver records an accepted grant locally. Two isolated receivers cannot consult each other about a restored or compromised wallet. Reconciliation serializes competing claims for one allowance and quarantines the signing key on verified conflicts. Keep receipts until the issuer confirms the journal.
 
+## Paired transport checks
+
+On Android 12 or later, choose the matching paired device and **Classic** on both sides for the standard run. The sender approves the received request and the receiver accepts the received payment. A digest echo confirms delivery of a frame. Only a verified receipt establishes receiver acceptance.
+
+**LE** beside a paired device uses GATT with [authenticated encryption](https://developer.android.com/reference/android/bluetooth/BluetoothGattCharacteristic#PERMISSION_READ_ENCRYPTED_MITM) and ordered chunks. **Search nearby with Bluetooth LE** uses the separate discovery and L2CAP path. If the paired link fails, switch to QR with the same saved evidence. The [strict LE experiment](../research/milestones.md#final-software-checks) remains open because the emulator rejected authentication.
+
 ## Prepare two phones
+
+Run `./scripts/phones.ps1 preflight` to check the connected physical phones and reported capabilities before setup. This read-only check cannot verify radio performance or hardware key enforcement.
 
 Use two trusted USB test phones with screen locks, Android 11 or later and disposable accounts. BLE sharing requires Android 12+, compatible hardware, Bluetooth enabled, Nearby Devices permission and support for secure LE L2CAP sockets and advertising. QR works independently of Bluetooth.
 
@@ -124,6 +140,8 @@ While connected, reserve up to three separate allowances. On a fresh account the
 Use **Refresh balance** over USB after a reboot, a clock discrepancy or 24 hours. The server signs a fresh random challenge bound to the device, the time and any queried grant. New signatures require agreement with elapsed time and the boot counter. An older database revision than the separate local checkpoint stops the wallet. Restoring both copies together remains a risk. Never clear storage to recover from this condition.
 
 ## Device trust
+
+Strict mode checks the [Android attestation schema](https://source.android.com/docs/security/features/keystore/attestation) for hardware-enforced origin tag 702 with [KeyMint GENERATED](https://android.googlesource.com/platform/hardware/interfaces/+/refs/heads/main/security/keymint/aidl/android/hardware/security/keymint/KeyOrigin.aidl) and rejects duplicate tags. The automated tests use synthetic certificate chains. A real device trust assessment remains necessary.
 
 The default local lab accepts software keys and labels them **Unattested**. The optional strict profile requires three settings in the backend process.
 

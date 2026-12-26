@@ -313,6 +313,22 @@ class TwoPhoneTest {
         assertThrows(IllegalArgumentException::class.java){ payer.copy(issuer=Proof.encode(keys().public.encoded)).reviewRequest(request.request,now) }
     }
 
+    @Test fun lowEnergyFramingRejectsReorderingReplayAndLengthChanges(){
+        val wire="R2."+"a".repeat(1397)
+        val blocks=GattFrames.blocks(wire)
+        assertTrue(blocks.all { it.size in 4..20 })
+        val reader=GattFrames.Reader()
+        assertEquals(wire,blocks.mapNotNull { reader.append(it) }.single())
+        assertThrows(IllegalArgumentException::class.java){reader.append(blocks.first())}
+        val other=GattFrames.Reader()
+        assertThrows(IllegalArgumentException::class.java){other.append(blocks[1])}
+        assertNull(other.append(blocks.first()))
+        assertThrows(IllegalArgumentException::class.java){other.append(blocks.first())}
+        assertThrows(IllegalArgumentException::class.java){other.append(blocks[1].clone().apply{this[2]=0})}
+        assertThrows(IllegalArgumentException::class.java){other.append(blocks[1].copyOf(11))}
+        assertEquals(20,GattFrames.echo(wire).size)
+    }
+
     @Test fun pairedSocketWaitsForTheExactTransportEcho(){
         val wire=shop.receive(12000,now,signer(receiver)).let { payer.pay(it.request,now,signer(sender)).outgoing }
         val sent=ByteArrayOutputStream()

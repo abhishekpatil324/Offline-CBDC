@@ -1,0 +1,108 @@
+\documentclass[11pt,a4paper]{article}
+\usepackage[margin=24mm,headheight=15pt]{geometry}
+\usepackage{xcolor,booktabs,hyperref}
+\definecolor{pond}{HTML}{095F58}
+\hypersetup{colorlinks=true,allcolors=pond,pdftitle={RELAY: Recovering an offline payment across transports}}
+\setlength{\parindent}{0pt}
+\setlength{\parskip}{5pt}
+\pagestyle{myheadings}
+\markboth{RELAY}{\textsf{OFFLINE-CBDC \hfill SYSTEMS RESEARCH DRAFT \quad}}
+\linespread{1.10}
+\newcommand{\head}[1]{\vspace{7pt}{\large\bfseries\color{pond}#1}\par}
+\newcommand{\labeltext}[1]{{\sffamily\bfseries\color{pond}#1}}
+\begin{document}
+\thispagestyle{plain}
+{\sffamily\bfseries\color{pond}RELAY \quad / \quad OFFLINE-CBDC \hfill RESEARCH DRAFT}\par
+\vspace{9pt}
+{\huge\bfseries Recovering an offline payment\\ across Bluetooth and QR\par}
+{\large A study of deferred settlement and adaptive spending limits}\par
+\medskip
+\hrule
+\head{Abstract}
+If a sender loses a payment receipt, resending money risks a second debit. RELAY tests a different response: preserve the signed payment and recover the outcome under its original purchase identifier. We implemented two Android wallets and a local issuer using PostgreSQL. In a disconnected two-emulator trial, the wallets reconciled two purchases totaling INR 461.00 after process restarts and receipt loss. In a separate replay workload, 1,000 duplicate submissions of three mobile payments produced no additional debits. A time-dependent policy reduced the fraction of eligible requests from 100\% to 70\% for an initially unused INR 500 allowance in a uniform synthetic workload. These results characterize the test system. They do not establish lower fraud in a population or finality during a network partition.
+
+\head{1 \quad Introduction}
+A lost acknowledgement has at least two explanations. The receiver might never have seen a payment, or it might already hold a valid claim. A timeout cannot distinguish them. We ask whether a mobile wallet can recover a single financial outcome while changing communication channels, and how many otherwise eligible purchases a more restrictive age policy excludes.
+
+Our case study keeps the payment identity stable between channels, records the cost of withholding a receipt and separates the receiver's acceptance decision from the issuer's final posting. The prototype uses synthetic accounts. It neither implements a sovereign currency nor accesses a bank account.
+
+\head{2 \quad Related work}
+PayOff studies private offline CBDC payments under regulatory constraints~\cite{payoff}. Poudel and colleagues examine risk and hardware assumptions for offline value~\cite{fed}. The Bank of England reports experiments involving disconnected devices and trade-offs in protecting value~\cite{boe}. RELAY narrows the question to recovering signed evidence with a central reconciliation service. We assume an identifiable account at the issuer and do not attempt the privacy or local finality properties of other designs.
+
+\newpage
+\head{3 \quad System model}
+Two independently enrolled wallets share a pinned public issuer key. The issuer stores the authoritative ledger. During an outage, the phones communicate at close range and cannot query registration, revocation or a global list of spent allowances. Local storage can survive a process restart. We do not assume a compromised device is incapable of restoring old state.
+
+\begin{center}\small
+\begin{tabular}{@{}p{31mm}p{115mm}@{}}
+\toprule
+Evidence & Meaning of a successful check \\
+\midrule
+Grant & The issuer enrolled a device and reserved a bounded amount for it.\\[3pt]
+Mobile request & The receiver signed an amount, time, purchase ID and issuer credential whose commitment matches the typed number.\\[3pt]
+Payment & The sender signed the request digest with a specific grant.\\[3pt]
+Receipt & The receiver signed the payment digest and its acceptance time.\\[3pt]
+Settlement & The issuer confirmed the journal, amount, purchase and evidence.\\
+\bottomrule
+\end{tabular}
+\end{center}
+
+\head{4 \quad Method}
+The sender funds an offline balance before disconnecting. Issuance moves a selected amount into reserve. The receiver creates a request with a ten-minute window. The sender checks the issuer, receiver, number, trusted time, amount and local history, then chooses the smallest adequate grant. A device credential authorizes one unchanged review. One encrypted update removes that grant and records the signed payment before transmission.
+
+The receiver checks the original request and the signed payment, including the grant's age. It records the accepted grant and receipt together. A transport confirmation only indicates byte delivery. A receiver signature establishes provisional acceptance. Only a committed journal makes the incoming value spendable.
+
+\head{5 \quad Implementation and recovery}
+The Kotlin app uses Android Keystore and encrypted Room snapshots. Android and the Java 21 service share a bounded verifier. The service validates the signatures, locks both owners in UUID order and locks the grant. An exact participant retry returns the previous journal. A conflicting verified spend preserves the winner and quarantines the signing device. An altered receipt alone cannot establish a second spend.
+
+For a grant of $g$ paise and payment $p$, the receiver gains $p$, the sender's reserve falls by $g$ and the sender's available balance rises by $g-p$. Their sum is zero. If the sender lacks a receipt it queries the original purchase. An unknown outcome remains pending. Recovery cannot issue another payment automatically.
+
+\newpage
+\head{6 \quad Experimental setup}
+A single Windows workstation hosted the loopback issuer, PostgreSQL and two Android 12 virtual devices. Each guest had its own key, screen lock and database. The driver disabled mobile data and Wi-Fi, removed the issuer port mappings and checked airplane mode and the absence of a default route. ADB remained available for orchestration and QR image transport. A separate Node workload submitted identical evidence with 12 workers. It measured repeated submissions rather than fresh-payment throughput.
+
+We evaluated each initial grant against 500 integer amounts, INR 1 through 500, independently at each of 24 hourly ages. A fixed policy kept the initial grant until expiry. The adaptive policy capped the grant at INR 250 from hour 12 and INR 100 from hour 20. Neither rule increased the original grant. Each row therefore represents 12,000 hypothetical requests against an unspent grant.
+
+\head{7 \quad Results}
+\begin{center}
+\begin{tabular}{@{}rrrrr@{}}
+\toprule
+Grant (INR)& Fixed eligible & Adaptive eligible & Mean cap (INR)& Lost eligibility\\
+\midrule
+500 & 12,000 & 8,400 & 350 & 30 percentage points\\
+250 & 6,000 & 5,400 & 225 & 5 percentage points\\
+100 & 2,400 & 2,400 & 100 & 0 percentage points\\
+\bottomrule
+\end{tabular}
+\end{center}
+For the largest grant the adaptive count was $12(500)+8(250)+4(100)=8{,}400$. The reservation policy also passed monotonicity checks over 56 configurations of open grants, recent reservations and blocking status.
+
+\labeltext{Recovery.} The receiver accepted INR 150.75 and INR 310.25 using distinct grants. The first payment image was identical after a forced process restart. The second receipt never reached the sender over the peer channel. Once the receiver reconnected, the sender recovered both journal references. Starting at INR 5,000 each, the accounts ended at INR 4,539 and INR 5,461.
+
+\labeltext{Transport.} The paired Bluetooth Classic run approved the first payment directly from received frames. The low-energy probe failed its link authentication requirement. The second purchase recovered using QR with its original reference.
+
+\labeltext{Competing claims.} A separate mobile workload recovered three receipts and rejected two conflicts. Across 1,000 retries the original three debits remained. A second run with the legacy format also produced zero duplicate debits. The bounded two-recipient model visited 108 states and 510 transitions. Removing the single-winner constraint produced a failing negative control.
+
+\newpage
+\head{8 \quad Discussion}
+A payment can move through several communication channels without acquiring a new financial identity. The wallet can show a saved payment after a crash because evidence is durable before the first send. The receiver can publish the outcome when only its own connectivity returns. This property depends on at least one participant retaining sufficient evidence to submit a complete claim.
+
+A smaller allowance reduces the maximum amount a wallet can authorize late in an outage. The experiment also quantifies the trade-off. At hour 21, a legitimate INR 150 purchase fails under an initially INR 500 grant even if none of the balance has been spent. We did not estimate how often such a purchase or a competing claim occurs in practice.
+
+\head{9 \quad Threats to validity}
+A restored sender could convince two disconnected recipients to accept provisional claims. The central ledger can admit only one winner, leaving the other recipient exposed. A simulation cannot demonstrate tamper resistance. Neither test-inbox codes nor a certificate-bound number commitment establish current SIM ownership. A captured commitment can be guessed against a small number space.
+
+The model abstracts away radio stacks, storage faults and signature implementations. Generated QR images do not test focus, lighting or camera permissions. The guests share a host, scheduler and emulator networking stack. Repeat counts do not constitute independent trials of a field failure rate. A provider sandbox, real payments and regulatory authorization are outside this study.
+
+\head{10 \quad Conclusion}
+The tested implementation reconciled interrupted purchases without a second debit. The receiver's pending balance makes the remaining risk explicit. A follow-up study should vary outage length and transaction distributions on physical phones and measure both denied legitimate payments and unsettled claims.
+
+{\small\labeltext{Reproduction.} See the \href{https://github.com/abhishekpatil324/Offline-CBDC/blob/main/docs/research/milestones.md}{experiment log} and \href{https://github.com/abhishekpatil324/Offline-CBDC/blob/main/scripts/PolicyStudy.java}{policy and state exploration program}. All values are synthetic.}
+\begingroup\small
+\begin{thebibliography}{9}
+\bibitem{payoff} C. Beer et al. \href{https://arxiv.org/abs/2408.06956}{PayOff: A Regulated Central Bank Digital Currency with Private Offline Payments}. arXiv:2408.06956, 2024.
+\bibitem{fed} B. Poudel et al. \href{https://doi.org/10.17016/FEDS.2025.105}{A Robust Risk Framework for Offline Payments}. Federal Reserve, FEDS 2025-105, 2025.
+\bibitem{boe} Bank of England. \href{https://www.bankofengland.co.uk/report/2025/digital-pound-experiment-report-offline-payments}{Digital pound experiment report: Offline payments}. 2025.
+\end{thebibliography}
+\endgroup
+\end{document}

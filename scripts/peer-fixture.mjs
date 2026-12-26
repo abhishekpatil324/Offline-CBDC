@@ -1,5 +1,7 @@
 // Synthetic accounts only. Never send test evidence to a non-local destination.
 import assert from 'node:assert/strict'
+import {readFileSync} from 'node:fs'
+import {join} from 'node:path'
 import {generateKeyPairSync,createHash,randomUUID,randomInt,sign} from 'node:crypto'
 
 const base='http://127.0.0.1:8080/api/'
@@ -31,7 +33,17 @@ export async function enroll({mobile=false,fund=0}={}){
     return body+'.'+sign('sha256',Buffer.from(body),privateKey).toString('base64url')
   }
   const proof=signed('E1',device,username,publicKey.export({format:'der',type:'spki'}).toString('base64url'),hash(issuer))
-  const {certificate}=await request('devices',{proof})
+  const enrollment={proof}
+  if(mobile && process.env.RELAY_ENROLLMENT_OTP_DIR){
+    const challenge=await request('devices/'+device+'/challenge',{})
+    assert.equal(challenge.codeRequired,true)
+    assert.match(challenge.nonce,/^[a-f0-9-]{36}$/)
+    const message=readFileSync(join(process.env.RELAY_ENROLLMENT_OTP_DIR,challenge.nonce+'.relay-otp'),'utf8')
+    if(!message.startsWith(number.slice(-4)+' '))throw Error('Wrong local test inbox')
+    enrollment.nonce=challenge.nonce
+    enrollment.code=message.slice(5)
+  }
+  const {certificate}=await request('devices',enrollment)
   let mobileProof
   if(mobile){
     const stamp=await request('devices/'+device+'/checkpoint',{nonce:randomUUID()})

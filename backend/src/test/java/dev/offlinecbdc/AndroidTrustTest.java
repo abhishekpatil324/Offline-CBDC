@@ -21,6 +21,7 @@ class AndroidTrustTest {
     private final X500Name root=new X500Name("CN=Test only");
     private String packageId="dev.offlinecbdc.relay";
     private int authTag=504;
+    private int origin=0;
     private final String signerDigest="a3".repeat(32);
     byte[] cert(KeyPair signer,KeyPair subject,UUID nonce,int level,boolean locked) throws Exception {
         boolean ca=nonce==null;
@@ -35,7 +36,7 @@ class AndroidTrustTest {
             var app=new DERSequence(new ASN1Encodable[]{new DERSet(pkg),new DERSet(new DEROctetString(HexFormat.of().parseHex(signerDigest)))});
             var software=new DERSequence(new DERTaggedObject(true,709,new DEROctetString(app.getEncoded())));
             var hardware=new DERSequence(new ASN1Encodable[]{new DERTaggedObject(true,authTag,new ASN1Integer(3)),
-                new DERTaggedObject(true,704,boot)});
+                new DERTaggedObject(true,702,new ASN1Integer(origin)),new DERTaggedObject(true,704,boot)});
             builder.addExtension(new ASN1ObjectIdentifier(AndroidTrust.OID),false,new DERSequence(new ASN1Encodable[]{
                 new ASN1Integer(300),new ASN1Enumerated(level),new ASN1Integer(300),new ASN1Enumerated(level),
                 new DEROctetString(nonce.toString().getBytes(java.nio.charset.StandardCharsets.US_ASCII)),
@@ -73,6 +74,10 @@ class AndroidTrustTest {
             assertThrows(IllegalArgumentException.class,()->policy.verify(phone.getPublic(),nonce,missingAuth));
         }
         authTag=504;
+        origin=2;
+        var imported=List.of(Base64.getEncoder().encodeToString(cert(ca,phone,nonce,1,true)),authority);
+        assertThrows(IllegalArgumentException.class,()->policy.verify(phone.getPublic(),nonce,imported));
+        origin=0;
         assertThrows(IllegalArgumentException.class,()->policy.verify(phone.getPublic(),UUID.randomUUID(),chain));
         assertThrows(IllegalArgumentException.class,()->policy.verify(ca.getPublic(),nonce,chain));
         assertThrows(IllegalArgumentException.class,()->policy.verify(phone.getPublic(),nonce,null));

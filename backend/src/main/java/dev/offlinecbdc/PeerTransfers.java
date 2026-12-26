@@ -33,9 +33,9 @@ class PeerTransfers {
     private static long now() { return Instant.now().getEpochSecond(); }
 
     Map<String,String> enroll(UUID owner,String proof) {
-        return enroll(owner,proof,null,null);
+        return enroll(owner,proof,null,null,null);
     }
-    Map<String,String> enroll(UUID owner,String proof,UUID nonce,List<String> chain) {
+    Map<String,String> enroll(UUID owner,String proof,UUID nonce,List<String> chain,String code) {
         Device d=enrolled(proof,issuer.encoded());
         ledger.lock(owner);
         check(d.alias().equals(db.queryForObject("select username from users where id=?",String.class,owner)),"ACCOUNT_MISMATCH");
@@ -46,7 +46,7 @@ class PeerTransfers {
             return Map.of("certificate",(String)prior.get("certificate"));
         }
         check(db.queryForObject("select count(*) from peer_devices where owner=? and not revoked",Integer.class,owner)<5,"DEVICE_LIMIT");
-        if(trust.strict())control.consume(owner,d.id(),nonce);
+        control.authorizeEnrollment(owner,d.id(),nonce,code);
         var evidence=trust.verify(d.key(),nonce,chain);
         long expires=now()+30*DAY;
         String cert=issuer.sign(certificateBody(d,expires));

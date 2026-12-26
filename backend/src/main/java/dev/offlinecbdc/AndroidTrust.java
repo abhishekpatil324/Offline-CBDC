@@ -114,10 +114,14 @@ final class AndroidTrust {
             int keyLevel=ASN1Enumerated.getInstance(desc.getObjectAt(3)).intValueExact();
             if(level<1 || level>2 || keyLevel<1 || keyLevel>2) throw new GeneralSecurityException();
             checkApplication(ASN1Sequence.getInstance(desc.getObjectAt(6)));
-            boolean locked=false,perUse=false;
+            boolean locked=false,perUse=false,generated=false;
+            Set<Integer> seen=new HashSet<>();
             for(var field:ASN1Sequence.getInstance(desc.getObjectAt(7))) {
                 var tag=ASN1TaggedObject.getInstance(field);
-                if(tag.getTagNo()==503 || tag.getTagNo()==505)throw new GeneralSecurityException();
+                if(!seen.add(tag.getTagNo()) || tag.getTagNo()==503 || tag.getTagNo()==505)
+                    throw new GeneralSecurityException();
+                // KeyMint ORIGIN must attest generation inside the hardware security level.
+                if(tag.getTagNo()==702)generated=ASN1Integer.getInstance(tag,true).intValueExact()==0;
                 if(tag.getTagNo()==504)perUse=ASN1Integer.getInstance(tag,true).getValue().signum()>0;
                 if(tag.getTagNo()==704) {
                     var boot=ASN1Sequence.getInstance(tag,true);
@@ -125,7 +129,7 @@ final class AndroidTrust {
                         ASN1Enumerated.getInstance(boot.getObjectAt(2)).intValueExact()==0;
                 }
             }
-            if(!locked || !perUse)throw new GeneralSecurityException();
+            if(!locked || !perUse || !generated)throw new GeneralSecurityException();
             var serials=new StringJoiner(",");
             long until=root.getNotAfter().toInstant().getEpochSecond();
             serials.add(root.getSerialNumber().toString(16));

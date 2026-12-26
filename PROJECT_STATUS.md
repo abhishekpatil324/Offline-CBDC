@@ -1,5 +1,13 @@
 # Offline-CBDC progress
 
+## Current software baseline
+
+The [defense guide](docs/submission/README.md) covers setup, diagrams, a five-minute presentation and viva questions. The [latest run](docs/research/milestones.md#final-software-checks) passed paired Bluetooth Classic, QR, receipt loss, restart, replay and issuer reconciliation on the local lab. The mobile wallet uses signed frames received via the paired connection for approval and acceptance. The web design remains unchanged.
+
+The separate strict paired Bluetooth LE run failed on the emulator. QR recovered the original purchase. Physical radio, camera and hardware trust checks remain open. The opt-in code inbox is local and cannot verify SIM ownership. Offline acceptance remains provisional. No live funds or external delivery service are enabled.
+
+The sections below record earlier milestones.
+
 ## Nearby mobile transfers
 
 Follow the [Android walkthrough](README.md#pay-a-nearby-mobile-number-offline). Register two fictional mobile accounts, fund the sender and refresh both phones online before disconnecting. The receiver signs a request and the sender checks the mobile number locally. Secure Bluetooth and QR carry the same signed evidence. Pending payments become final only on reconciliation. The website is unchanged.

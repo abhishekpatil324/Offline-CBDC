@@ -124,6 +124,18 @@ class VirtualRun:Instrumentation() {
                 "sender","receiver" -> {
                     login()
                     check(wallet.fingerprint==args.getString("issuer"))
+                    if(args.getString("otp")=="true")check(wallet.codeRequired)
+                    if(wallet.codeRequired){
+                        phase="local inbox"
+                        val request=File(targetContext.filesDir,"challenge.txt")
+                        val response=File(targetContext.filesDir,"answer.txt")
+                        request.writeText(UUID.fromString(wallet.challenge).toString())
+                        try {
+                            until("test inbox"){response.isFile && response.length()==6L}
+                            val answer=response.readText()
+                            main { wallet.enterCode(answer) }
+                        } finally { request.delete();response.delete() }
+                    }
                     if(current.cert.isEmpty())confirm("Enroll virtual wallet",wallet::enroll){current.cert.isNotEmpty()}
                     if(step=="sender" && current.grants.isEmpty())confirm("Reserve 500 test rupees",{wallet.hold(it)}){current.grants.size==1}
                     if(step=="sender" && current.grants.size==1)confirm("Reserve 250 test rupees",{wallet.hold(it)}){current.grants.size==2}
@@ -156,11 +168,14 @@ class VirtualRun:Instrumentation() {
                                 if(args.getString("paired")=="true"){
                                     val frame=if(step=="bleShare")current.outgoing else null
                                     val hint=if(current.pending)Frame.replyHint(current.outgoing) else Frame.MOBILE_REQUEST
-                                    link.pairedExchange(link.paired().single(),frame,hint,{signal.countDown()}){
+                                    val complete:(String?)->Unit={
                                         received=it.orEmpty()
                                         delivered=true
                                         signal.countDown()
                                     }
+                                    if(args.getString("gatt")=="true")
+                                        link.lowEnergy(link.paired().single(),frame,hint,{signal.countDown()},complete)
+                                    else link.pairedExchange(link.paired().single(),frame,hint,{signal.countDown()},complete)
                                 } else if(step=="bleShare") link.share(current.outgoing,true,{signal.countDown()}) {
                                     delivered=true
                                     signal.countDown()
@@ -171,7 +186,7 @@ class VirtualRun:Instrumentation() {
                                 }
                             }.onFailure { signal.countDown() }
                         }
-                        signal.await(25,java.util.concurrent.TimeUnit.SECONDS)
+                        signal.await(45,java.util.concurrent.TimeUnit.SECONDS)
                     } finally { main { link.close() } }
                     if(delivered && step=="bleRead"){
                         main {
@@ -181,17 +196,27 @@ class VirtualRun:Instrumentation() {
                         when {
                             !before.pending -> {
                                 until("Bluetooth review"){wallet.review.isNotEmpty()}
-                                check(wallet.review=="Pay "+recipient+" · "+rupees(15075))
+                                check(wallet.review=="Pay "+recipient+" · "+rupees(if(before.queued.isEmpty())15075 else 31025))
                             }
                             before.receiver -> until("Bluetooth payment"){wallet.review.startsWith("Accept from ")}
                             else -> until("Bluetooth receipt"){current.ack==received}
                         }
                         result.putString("received",PeerProof.hash(received))
+                        if(before.payment.isEmpty()){
+                            check(current==before)
+                            val amount=if(before.queued.isEmpty())15075L else 31025L
+                            check(wallet.review.endsWith(rupees(amount)))
+                            confirm(wallet.review,wallet::authorize){current.payment.isNotEmpty()}
+                            check(current.active.paise==amount && current.receiver==before.receiver)
+                            if(!current.receiver)check(current.grants.size==1-before.queued.size)
+                            if(before.queued.isNotEmpty())check(current.work.map { it.grantId }.distinct().size==2)
+                            emit()
+                        }
                     }
                     if(step=="bleShare")result.putString("expected",PeerProof.hash(current.outgoing))
                     if(step=="bleRead" && delivered && before.pending && !before.receiver) {
                         check(current.copy(version=before.version,ack="")==before)
-                    } else check(current==before)
+                    } else if(step=="bleShare" || !delivered)check(current==before)
                     result.putString("transport",if(delivered)"delivered" else "unavailable")
                 }
                 "wrongNumber" -> {

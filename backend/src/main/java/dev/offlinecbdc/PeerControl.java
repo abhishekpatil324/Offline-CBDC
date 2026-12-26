@@ -18,7 +18,9 @@ class PeerControl {
     private final LabIssuer issuer;
     private final PeerWatch watch;
     private final AndroidTrust trust;
-    PeerControl(JdbcTemplate db,Simulation ledger,LabIssuer issuer,PeerWatch watch,AndroidTrust trust) {
+    private final EnrollmentCodes codes;
+    PeerControl(JdbcTemplate db,Simulation ledger,LabIssuer issuer,PeerWatch watch,AndroidTrust trust,EnrollmentCodes codes) {
+        this.codes=codes;
         this.db=db;this.ledger=ledger;this.issuer=issuer;this.watch=watch;this.trust=trust;
     }
     private long now(){return Instant.now().getEpochSecond();}
@@ -33,7 +35,16 @@ class PeerControl {
             insert into peer_challenges(owner,device,nonce,expires) values(?,?,?,?)
             on conflict(owner,device) do update set nonce=excluded.nonce,expires=excluded.expires
             """,owner,device,nonce,now()+300);
-        return Map.of("nonce",nonce,"strict",trust.strict());
+        boolean required=codes.enabled() && ledger.mobile(owner) && !db.queryForObject(
+            "select exists(select from peer_devices where owner=? and id=?)",Boolean.class,owner,device);
+        if(required)codes.issue(owner,device,nonce,db.queryForObject(
+            "select mobile from mobile_profiles where owner=?",String.class,owner));
+        return Map.of("nonce",nonce,"strict",trust.strict(),"codeRequired",required);
+    }
+    void authorizeEnrollment(UUID owner,UUID device,UUID nonce,String code) {
+        boolean required=codes.enabled() && ledger.mobile(owner);
+        if(required)codes.verify(owner,device,nonce,code);
+        if(required || trust.strict())consume(owner,device,nonce);
     }
     void consume(UUID owner,UUID device,UUID nonce) {
         check(db.update("delete from peer_challenges where owner=? and device=? and nonce=? and expires>?",

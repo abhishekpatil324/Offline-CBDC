@@ -2,6 +2,28 @@
 
 All measurements here use synthetic accounts and loopback services on one Windows workstation. The two Android guests execute the app in Android 12. The Node clients, database fixtures and finite model run separately. Each experiment has a different workload.
 
+## Final software checks
+
+Run the [two-window demonstration](../submission/README.md#run-the-demonstration) after setup. Start `./scripts/defend.ps1 -Serve` and run `./scripts/defend.ps1 -Emulators` in a separate PowerShell process. These are local observations with synthetic funds. Historical experiments below used earlier builds.
+
+| Check | Observation |
+|---|---|
+| `node.exe scripts/check-api.mjs` | 30 routes documented. Guest access to Operations rejected. |
+| `node.exe scripts/exchange-drill.mjs` | Legacy and funded mobile runs each retried three signed transfers 1,000 times across 12 workers. Each recovered the three receipts, blocked two conflicts and posted zero extra debits. The integrated mobile run measured 1.16 seconds, p50 12.6 ms and p95 23.4 ms. These are loopback retry timings. |
+| Paired Android 12 guests | Two AOSP API 31 emulators enrolled via the local code inbox. The test removed API forwarding, disabled data and Wi-Fi and used paired Bluetooth Classic for the signed request, payment and receipt. The received bytes drove wallet approval and acceptance. A repeated QR receipt after restart preserved the purchase. |
+| Failure handling | Wrong number and a one-paisa change were refused. Cancelling approval preserved both grants. A second payment used QR with a lost receipt. The receiver reconnected first. Both wallets recovered two matching journals, INR 150.75 and 310.25. From INR 5,000 each, balances ended at INR 4,539 and 5,461. The host transported guest-generated QR images via ADB. |
+| AuditLedger in the demo | Cumulative database with 1,377 journals, 343 peer transfers and 23 mobile postings. All anomaly counts and pending deliveries were zero. The totals include earlier runs. |
+| PolicyStudy in the demo | 108 states, 510 transitions, negative control detected, 56 reservation cases. For an INR 500 grant, the sum of hourly caps fell from 12,000 to 8,400 over 24 samples. Mean usable cap INR 350. This measures eligibility only. |
+
+**Separate paired Bluetooth LE test failed.** Reproduce with `./scripts/defend.ps1 -Emulators -RequireLowEnergy` using the same server. The recorded run used the underlying `./scripts/virtual-phones.ps1` with the demo inbox and `RELAY_MOBILE_LAB`, `RELAY_PAIR_LAB` and `RELAY_GATT_LAB` set to `true`. On the second payment the emulator reported `GATT_INSUF_AUTHENTICATION` with MITM protection required. The wallets recovered via QR and matched both journals. The strict test exited unsuccessfully because LE delivery was incomplete. No security setting was relaxed.
+
+**Regression checks** used the [disposable database instructions](#reproducing-the-audit) and [Android setup](#security-and-android). Run these in fresh shells with the relevant lab services. Maven ran in `backend`. The other commands ran from the root.
+
+- `mvn.cmd -o "-Dmaven.repo.local=$PWD/../.tools/m2" -B verify` passed 45 backend tests against an isolated PostgreSQL 17 database.
+- `. ./scripts/local.ps1` followed by `./.tools/gradle-8.11.1/bin/gradle.bat -p android -PpeerLab=true :app:assembleDebug :app:assembleDebugAndroidTest :app:testDebugUnitTest :app:lintDebug --max-workers=2 --offline` built both APKs, passed 23 JVM tests including loopback checks and reported zero lint errors and five warnings. The strict attestation tests used synthetic evidence.
+- `npm.cmd test` passed nine tests. `npm.cmd run build` built both web apps with a bundle size warning. With `$env:RELAY_PEER_LAB='true'`, `npm.cmd run e2e -- mobile.spec.ts site.spec.ts peer.spec.ts console.spec.ts` passed all 14 browser scenarios.
+- `./scripts/phones.ps1 preflight` found zero authorized physical phones. No camera, physical radio, hardware trust, real SMS or live provider result is claimed.
+
 ## Offline mobile transfers
 
 The [disposable PostgreSQL verification](#reproducing-the-audit) passed 41 backend tests. A new case checks credential issuance to the correct owner, certificate substitution, one settlement, a competing spend and revocation. The [Android build](#security-and-android) passed 22 JVM tests with the local API, assembled both debug APKs and reported zero lint errors and five existing warnings. The tests switch from the Bluetooth byte stream to generated QR, reject an incorrect delivery echo or changed number, check credential expiry and prevent a second payment after restart even with a spare allowance.

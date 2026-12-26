@@ -1,5 +1,7 @@
 # Local simulation API
 
+For a new mobile device, call authenticated `POST /api/peer/devices/{id}/challenge`. The response contains `nonce`, `strict` and `codeRequired`. When `codeRequired` is true, include that UUID as `nonce` and the six-digit string as `code` with the signed `proof` in `POST /api/peer/devices`. Keep leading zeros. The [lab inbox](../architecture/phone-transfers.md#enrollment-in-the-demonstration) delivers the code outside HTTP. When `strict` is true, include the nonce and attestation `chain` even if no code is required. A retry for an existing valid device with the same key can recover its certificate.
+
 GET /api/mode identifies the active service. SIMULATION provides the routes below. See [merchant test checkout](checkout.md) for RAZORPAY_TEST. Each mode has separate account and session access.
 
 The [two-phone lab](../architecture/phone-transfers.md) adds issuer-backed simulation certificates, single-use reservations and cross-account posting under /api/peer. POST /api/logout invalidates the current bearer session in either mode.

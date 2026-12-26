@@ -8,6 +8,7 @@
 *.pem
 *.p12
 *.dpapi
+*.relay-otp
 *.jks
 *.keystore
 *.pfx

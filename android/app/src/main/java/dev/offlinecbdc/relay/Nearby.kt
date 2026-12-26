@@ -14,7 +14,7 @@ import java.util.concurrent.*
 /** One foreground, user-selected BLE transfer per session. No names or amounts in advertisements. */
 @RequiresApi(31)
 @SuppressLint("MissingPermission") // Permission request and grant checks are in PeerActivity.
-class Nearby(context:Context):Closeable {
+class Nearby(private val context:Context):Closeable {
     companion object {
         val permissions=arrayOf(Manifest.permission.BLUETOOTH_CONNECT,Manifest.permission.BLUETOOTH_SCAN,
             Manifest.permission.BLUETOOTH_ADVERTISE)
@@ -24,6 +24,7 @@ class Nearby(context:Context):Closeable {
     private val main=Handler(Looper.getMainLooper())
     private val io=Executors.newSingleThreadExecutor()
     @Volatile private var current=0L
+    private var gatt:BondedGatt?=null
     private var server:BluetoothServerSocket?=null
     @Volatile private var channel:BluetoothSocket?=null
     private var discovery:ScanCallback?=null
@@ -33,6 +34,7 @@ class Nearby(context:Context):Closeable {
 
     @Synchronized fun stop() {
         current++
+        gatt?.close();gatt=null
         main.removeCallbacks(timeout)
         runCatching { discovery?.let { adapter?.bluetoothLeScanner?.stopScan(it) } }
         runCatching { beacon?.let { adapter?.bluetoothLeAdvertiser?.stopAdvertising(it) } }
@@ -64,6 +66,15 @@ class Nearby(context:Context):Closeable {
     fun label(device:BluetoothDevice):String {
         val name=device.name.orEmpty().filter { it.isLetterOrDigit() || it in " -_" }.take(32)
         return name.ifBlank { "Phone" }+" · "+device.address.takeLast(5)
+    }
+
+    fun lowEnergy(peer:BluetoothDevice,frame:String?,hint:String,error:(String)->Unit,done:(String?)->Unit) {
+        val id=begin(error)
+        val session=BondedGatt(context,peer,{fail(id,"Paired LE unavailable. Use Bluetooth Classic or the same QR.")}){
+            if(id==current){stop();done(it)}
+        }
+        gatt=session
+        if(frame==null)session.read(hint) else session.publish(frame)
     }
 
     // Secure RFCOMM for an explicitly chosen bond. Neither discovery nor a successful

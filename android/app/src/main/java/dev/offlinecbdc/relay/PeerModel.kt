@@ -43,7 +43,15 @@ class PeerModel(app:Application):AndroidViewModel(app) {
         private set
     var policy by mutableStateOf("")
         private set
-    private var challenge=""
+    internal var challenge=""
+        private set
+    var codeRequired by mutableStateOf(false)
+        private set
+    var enrollmentCode by mutableStateOf("")
+        private set
+    fun enterCode(value:String) {
+        if(!busy && value.matches(Regex("[0-9]{0,6}")))enrollmentCode=value
+    }
     private var strict=false
     private val attempts=mutableMapOf<String,SyncSchedule>()
     private var cursor=0
@@ -92,6 +100,8 @@ class PeerModel(app:Application):AndroidViewModel(app) {
                 if(e.code=="SIGN_IN"||e.code=="BAD_LOGIN"){ session="";connected=false }
                 if(!quiet || e.code!="NOT_SETTLED")notice=when(e.code){
                     "PHONE_TLS_NOT_PROVISIONED" -> "This build has no lab certificate. Install the wallet built for this computer."
+                    "INVALID_CODE" -> "Check the enrollment code in the local test inbox."
+                    "CODE_EXPIRED" -> "Enrollment code expired. Refresh to request another."
                     "NOT_SETTLED" -> "No server receipt yet. Keep this payment and ask the receiver to sync."
                     "GRANT_ALREADY_SPENT","CONFLICTING_EVIDENCE","DEVICE_DENIED","EXPIRED_GRANT" ->
                         "Held for review · "+e.code+". Keep the original evidence."
@@ -159,6 +169,8 @@ class PeerModel(app:Application):AndroidViewModel(app) {
             }
             val c=api("peer/devices/"+w.device+"/challenge",JSONObject())
             challenge=c.getString("nonce")
+            codeRequired=c.optBoolean("codeRequired")
+            enrollmentCode=""
             strict=c.getBoolean("strict")
             val name=if(strict && !registered)"relay.peer."+challenge else w.keyName
             withContext(Dispatchers.IO) { vault.prepare(name,if(strict)challenge else null) }
@@ -220,7 +232,7 @@ class PeerModel(app:Application):AndroidViewModel(app) {
     }
     fun logout()=run {
         try { api("logout",JSONObject()) }
-        finally { session="";connected=false;balance=null }
+        finally { session="";connected=false;balance=null;enrollmentCode="";codeRequired=false }
     }
     fun enroll(signer:Signature)=run {
         val w=state!!
@@ -228,10 +240,16 @@ class PeerModel(app:Application):AndroidViewModel(app) {
         val proof=Proof.sign(Proof.enrollment(w.device,w.username,vault.publicKey(w.keyName),publicRoot),signer)
         val body=JSONObject().put("proof",proof)
         if(strict) body.put("nonce",challenge).put("chain",vault.chain(w.keyName))
+        if(codeRequired){
+            require(enrollmentCode.length==6)
+            body.put("nonce",challenge).put("code",enrollmentCode)
+            enrollmentCode=""
+        }
         val cert=api("peer/devices",body).getString("certificate")
         val d=Proof.certificate(cert,Proof.key(publicRoot),now())
         require(d.id()==w.device && d.alias()==w.username && Proof.encode(d.key().encoded)==vault.publicKey(w.keyName))
         save(w.copy(cert=cert,issuer=publicRoot))
+        codeRequired=false
         refreshTrust()
     }
     fun hold(signer:Signature?)=run {

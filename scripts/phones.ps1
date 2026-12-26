@@ -1,5 +1,5 @@
 param(
-    [ValidateSet('status','connect','disconnect')][string]$Action = 'status',
+    [ValidateSet('status','preflight','connect','disconnect')][string]$Action = 'status',
     [string[]]$Serial = @(),
     [switch]$Install
 )
@@ -9,6 +9,26 @@ $adb = if (Test-Path -LiteralPath $localAdb) { $localAdb } else { (Get-Command a
 $apk = Join-Path $PSScriptRoot '../android/app/build/outputs/apk/debug/app-debug.apk'
 $online = @(& $adb devices | ForEach-Object { if ($_ -match '^(\S+)\s+device\s*$') { $Matches[1] } })
 if ($LASTEXITCODE -ne 0) { throw 'Unable to query Android Debug Bridge.' }
+if($Action -eq 'preflight'){
+    $physical=@($online | Where-Object {
+        $_ -notmatch '^emulator-' -and (& $adb -s $_ shell getprop ro.kernel.qemu) -ne '1'
+    })
+    if($physical.Count -ne 2){throw "Two physical test phones required. Detected $($physical.Count). No device settings changed."}
+    $index=0
+    foreach($deviceId in $physical){
+        $index++
+        $api=& $adb -s $deviceId shell getprop ro.build.version.sdk
+        $features=@(& $adb -s $deviceId shell pm list features)
+        if($LASTEXITCODE -ne 0 -or [int]$api -lt 30){throw "Phone $index requires Android 11 or later."}
+        $camera=$features -contains 'feature:android.hardware.camera.any'
+        $classic=[int]$api -ge 31 -and $features -contains 'feature:android.hardware.bluetooth'
+        $le=[int]$api -ge 31 -and $features -contains 'feature:android.hardware.bluetooth_le'
+        $strong=$features -match '^feature:android.hardware.strongbox_keystore'
+        Write-Output "Phone $index · API $api · camera $camera · Classic $classic · LE $le · reports StrongBox $([bool]$strong)"
+    }
+    Write-Output 'Capability check only. Require a successful attestation and an interrupted transfer to verify hardware behavior.'
+    return
+}
 if ($Action -eq 'status') {
     Write-Output "Authorized devices connected · $($online.Count)"
     foreach ($deviceId in $online) {

@@ -103,7 +103,8 @@ class PeerActivity:ComponentActivity() {
     }
 
     @RequiresApi(31)
-    private fun nearby(frame:String?,code:String,choose:Boolean=true,peer:android.bluetooth.BluetoothDevice?=null) {
+    private fun nearby(frame:String?,code:String,choose:Boolean=true,peer:android.bluetooth.BluetoothDevice?=null,
+                       lowEnergy:Boolean=false) {
         if(Nearby.permissions.any { checkSelfPermission(it)!=PackageManager.PERMISSION_GRANTED }) {
             retryRadio={nearby(frame,code)}
             permission.launch(Nearby.permissions)
@@ -118,11 +119,12 @@ class PeerActivity:ComponentActivity() {
             if(mobile && choose) {
                 val devices=link.paired()
                 if(devices.isNotEmpty()){
-                    val options=devices.map { link.label(it) }+"Search nearby with Bluetooth LE"
+                    val options=devices.map { link.label(it)+" · Classic" }+
+                        devices.map { link.label(it)+" · LE" }+"Search nearby with Bluetooth LE"
                     android.app.AlertDialog.Builder(this).setTitle("Choose the other phone")
                         .setItems(options.toTypedArray()){ _,i ->
                             if(vm.state?.version==w.version && !vm.busy && !prompting)
-                                nearby(frame,code,false,devices.getOrNull(i))
+                                nearby(frame,code,false,(devices+devices).getOrNull(i),i>=devices.size)
                         }.setNegativeButton("Cancel",null).show()
                     return
                 }
@@ -130,10 +132,12 @@ class PeerActivity:ComponentActivity() {
             if(peer!=null) {
                 require(mobile)
                 radioStatus=if(frame==null)"Connecting to paired phone…" else "Waiting for paired phone…"
-                link.pairedExchange(peer,frame,code,failed){ wire ->
+                val finish:(String?)->Unit={ wire ->
                     radioStatus=""
                     if(wire==null)vm.notice="Frame sent. Check the other phone for confirmation." else vm.read(wire)
                 }
+                if(lowEnergy) link.lowEnergy(peer,frame,code,failed,finish)
+                else link.pairedExchange(peer,frame,code,failed,finish)
             } else if(frame!=null) {
                 radioStatus=if(mobile)"Sharing nearby" else "Sharing · "+Proof.hash(frame).take(5)
                 link.share(frame,mobile,failed) {radioStatus="";vm.notice="Frame sent. Check the other phone for confirmation."}
@@ -259,7 +263,14 @@ class PeerActivity:ComponentActivity() {
             if(vm.connected && w.cert.isEmpty()){
                 Text("Compare the full issuer fingerprint with the computer before enrolling.")
                 Text(vm.fingerprint,style=MaterialTheme.typography.titleMedium)
-                Button({authorize("Enroll this phone",vm::enroll)},enabled=enabled){Text("Fingerprints match · Enroll")}
+                if(vm.codeRequired) {
+                    Text("Enter the six digits from the local test inbox. Code expires in five minutes.")
+                    OutlinedTextField(vm.enrollmentCode,vm::enterCode,enabled=enabled,singleLine=true,
+                        label={Text("Enrollment code")},visualTransformation=PasswordVisualTransformation(),
+                        keyboardOptions=KeyboardOptions(keyboardType=KeyboardType.NumberPassword))
+                }
+                Button({authorize("Enroll this phone",vm::enroll)},enabled=enabled &&
+                    (!vm.codeRequired || vm.enrollmentCode.length==6)){Text("Fingerprints match · Enroll")}
             }
             if(w.history.isNotEmpty()) {
                 var show by remember {mutableStateOf(false)}

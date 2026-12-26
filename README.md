@@ -2,6 +2,10 @@
 
 Payments that survive network failures.
 
+[Project guide and diagrams](docs/submission/README.md) · [Printable brief](docs/submission/RELAY.pdf) · [Research paper](docs/research/relay.pdf) · [LaTeX source](docs/research/relay.tex)
+
+**Run the demonstration** on a prepared local workstation. Start `./scripts/defend.ps1 -Serve` in PowerShell. Once both API ports are ready, run `./scripts/defend.ps1 -Emulators` in a second fresh window. See the [setup and walkthrough](docs/submission/README.md#run-the-demonstration) and [measured results](docs/research/milestones.md#final-software-checks). Paired Bluetooth Classic and QR passed on two Android emulators. The separate Bluetooth LE test failed the required link authentication.
+
 [Security review](docs/security/assessment.md) · [Experiments and results](docs/research/milestones.md) · [Research draft](docs/research/offline-acceptance.md) · [Docker and monitoring](docs/architecture/operations.md)
 
 A local research prototype for adaptive offline authorization and transaction recovery. All amounts are synthetic. No affiliation with RBI, NPCI or any issuer. No live money.
