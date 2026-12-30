@@ -1,5 +1,7 @@
 # Offline-CBDC diagrams
 
+**Black-and-white edition** · [Four-page PDF](black-and-white/Offline-CBDC-Diagrams-BW.pdf) · [Editable source](black-and-white/Offline-CBDC-BW.drawio) · [PNG and SVG files](black-and-white/)
+
 [Four-page PDF](Offline-CBDC-Diagrams.pdf) · [Editable diagrams.net file](Offline-CBDC.drawio)
 
 Open the source in [diagrams.net](https://app.diagrams.net/) using **File → Open From → Device**. Choose a tab for each figure. The text, shapes and connectors are editable. Use the 3200 × 2000 PNGs for presentations or the vector SVGs for scalable figures.
